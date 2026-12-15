@@ -11,7 +11,7 @@
 
 | # | 功能 | 模块 | 阶段 | 分支 | 状态 | 依赖 | 验收标准 |
 |---|------|------|------|------|------|------|----------|
-| 1 | 应用骨架：主窗口启动与 `capture()` 回调接线 | `src/main.rs`、`src/ui/main.slint` | vibe | feature/app-shell | planned | - | `cargo build` 通过；启动后出现标题为 `Litecapper` 的主窗口，点「截图」按钮状态文字变化 |
+| 1 | 应用骨架：主窗口启动与 `capture()` 回调接线 | `src/main.rs`、`src/ui/main.slint` | vibe | feature/app-shell | done | - | `cargo build` 通过；启动后出现标题为 `Litecapper` 的主窗口，点「截图」按钮状态文字变化 |
 | 2 | 全屏截图：捕获主屏全部像素 | `src/capture/` | vibe | feature/capture-fullscreen | planned | 1 | 触发全屏截图后得到一张宽高等于主屏分辨率（物理像素）的图像，`cargo test` 通过 |
 | 3 | 区域截图：拖选矩形范围并只保留选区 | `src/region/`、`src/ui/` | vibe | feature/capture-region | planned | 2 | 拖选后输出图像尺寸等于选区像素尺寸；按 Esc 取消时不产生输出文件 |
 | 4 | 导出：复制到剪贴板 / 保存为 PNG | `src/export/` | vibe | feature/export | planned | 2 | 复制后剪贴板可粘贴出同尺寸图像；保存后磁盘上的文件可被系统图片查看器打开且尺寸一致 |
