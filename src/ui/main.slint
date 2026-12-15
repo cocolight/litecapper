@@ -2,6 +2,10 @@ import { Button } from "std-widgets.slint";
 
 export component MainWindow inherits Window {
     title: "Litecapper";
+    // 显式尺寸：不写时 Slint 按布局最小尺寸建窗，Windows 高 DPI 下会小到裁切内容。
+    width: 360px;
+    height: 260px;
+
     in-out property <string> status: "就绪";
     // UI 只负责发出「要截图」的请求，截图逻辑在 Rust 侧（见 src/main.rs）。
     callback capture();
