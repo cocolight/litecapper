@@ -15,7 +15,7 @@
 | 依赖 | 版本 | 许可证（SPDX） | 用途 | 是否随分发 | 备注 |
 |------|------|----------------|------|-----------|------|
 | slint | 1.19（`Cargo.toml` 声明；crates.io 当前最新 1.19.1） | GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0 | 桌面 UI 运行时 | 是（静态链接进二进制） | **本项目选用 LicenseRef-Slint-Royalty-free-2.0**（署名方式）：分发前须在应用「关于」界面显示 `AboutSlint` 组件（从顶层菜单可进入），或在下载页展示 Slint 署名徽章；不得移除 Slint 的许可声明，不得单独再分发 Slint 本体。不使用 GPL-3.0-only 或商业许可 |
-| slint-build | 1.19（同上，随 `slint` 版本走） | 同上 | 构建期把 `ui/*.slint` 编译为 Rust 绑定 | 否（仅构建期） | 构建脚本 `build.rs` 依赖 |
+| slint-build | 1.19（同上，随 `slint` 版本走） | 同上 | 构建期把 `src/ui/*.slint` 编译为 Rust 绑定 | 否（仅构建期） | 构建脚本 `build.rs` 依赖 |
 
 说明：
 

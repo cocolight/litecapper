@@ -45,9 +45,9 @@ cargo clippy --all-targets -- -D warnings
 ## 目录结构
 
 - `src/` — 源码（入口与业务逻辑）
-- `ui/` — Slint 界面定义（`*.slint`），由 `build.rs` 在构建期编译为 Rust 绑定
+- `src/ui/` — Slint 界面定义（`*.slint`），由 `build.rs` 在构建期编译为 Rust 绑定
 - `tests/` — 测试
-- `docs` — 使用者文档（安装、使用、API 参考、教程）；按需自建
+- `docs/` — 使用者文档（安装、使用、教程），见 [docs/README.md](docs/README.md)
 - `.agents/` — 工程协作文档与 AI skill（流程 / 规格 / 架构 / 配置 / 完成定义 / 发版 / ADR / 扩展点）
 - `.agents/specs/` — 模块规格：一份模块一份文件，状态写在文件头部
 - `logs/` — 探索日志：vibe 阶段每轮有结论的迭代记一条

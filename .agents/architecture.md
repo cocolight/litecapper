@@ -6,16 +6,16 @@
 ## 1. 目录结构
 
 - `src/` — 源码（入口与业务逻辑）；当前只有 `src/main.rs`（窗口创建、Slint 回调接线），功能模块落地时按 `src/<模块>/` 建子目录
-- `ui/` — Slint 界面定义（`*.slint`），`build.rs` 在构建期调用 `slint-build` 生成 Rust 绑定（`slint::include_modules!()`）
+- `src/ui/` — Slint 界面定义（`*.slint`），`build.rs` 在构建期调用 `slint-build` 生成 Rust 绑定（`slint::include_modules!()`）
 - `tests/` — 测试
-- `docs` — 使用者文档（安装、使用、API 参考、教程）
+- `docs/` — 使用者文档（安装、使用、教程），入口 `docs/README.md`
 - `.agents/` — 工程协作文档：流程 / 规格 / 架构 / 配置 / 完成定义 / 发版 / ADR / 扩展点 / skill
 - `.agents/specs/` — 模块规格（应然契约），一份模块一份文件
 - `logs/` — 探索日志（`vibe` 阶段的迭代记录），`logs/archive/` 放归档
 - `scripts/` — 辅助脚本（含 `check-all.sh` 与 `check-fast.sh`）
 
 技术栈：Rust（edition 2024）+ Slint（`Cargo.toml` 声明 `slint` / `slint-build` 版本）。
-`ui/` 只声明界面、属性与回调；界面不直接做业务运算，逻辑经回调落到 `src/` 的 Rust 代码。
+`src/ui/` 只声明界面、属性与回调；界面不直接做业务运算，逻辑经回调落到 `src/` 的 Rust 代码。
 
 ## 2. 分层与依赖方向
 
@@ -55,7 +55,7 @@
 
 | 能力域 | 模块 | 参考实现 | 照它写的部分 | 不要重复实现 |
 |---|---|---|---|---|
-| 入口与界面接线 | main | `src/main/`（当前为单文件 `src/main.rs`）与 `ui/main.slint` | 创建 `MainWindow`、用 `as_weak` 注册回调、经 `status` 属性回报结果 | 每个功能都另起一个 `Window` 或自己建一套回调接线 |
+| 入口与界面接线 | main | `src/main/`（当前为单文件 `src/main.rs`）与 `src/ui/main.slint` | 创建 `MainWindow`、用 `as_weak` 注册回调、经 `status` 属性回报结果 | 每个功能都另起一个 `Window` 或自己建一套回调接线 |
 
 维护约定：
 

@@ -16,7 +16,7 @@
 
 ### Changed
 
--
+- Slint 界面定义由 `ui/` 移至 `src/ui/`；新增 `docs/` 使用者文档目录
 
 ### Fixed
 
