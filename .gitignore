@@ -29,3 +29,6 @@ out/
 # Rust / Cargo（Cargo.lock 随应用一起提交，不忽略）
 /target/
 **/*.rs.bk
+
+# 本地草稿（模板验证反馈，不纳入版本控制）
+TEMPLATE-FEEDBACK.md
