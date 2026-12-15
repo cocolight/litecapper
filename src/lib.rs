@@ -2,4 +2,5 @@
 // main.rs 只做入口与 UI 回调接线，业务逻辑在此。
 pub mod app;
 pub mod capture;
+pub mod export;
 pub mod region;

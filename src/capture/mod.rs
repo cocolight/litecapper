@@ -22,6 +22,50 @@ impl Frame {
         let expected = self.width as usize * self.height as usize * 4;
         self.rgba.len() == expected
     }
+
+    /// 从本帧裁剪出 `region` 指定的物理像素区域，不重新抓屏。
+    ///
+    /// 区域截图先抓整屏作为冻结底图，确认选区后从这里裁剪，避免隐藏遮罩后再抓屏的竞态。
+    pub fn crop(
+        &self,
+        region: &crate::region::Region,
+    ) -> Result<Frame, crate::region::RegionError> {
+        use crate::region::RegionError;
+
+        if region.width == 0 || region.height == 0 {
+            return Err(RegionError::ZeroArea);
+        }
+        if region.x < 0 || region.y < 0 || !self.has_consistent_buffer() {
+            return Err(RegionError::OutOfBounds);
+        }
+        let x = region.x as u32;
+        let y = region.y as u32;
+        let (Some(right), Some(bottom)) =
+            (x.checked_add(region.width), y.checked_add(region.height))
+        else {
+            return Err(RegionError::OutOfBounds);
+        };
+        if right > self.width || bottom > self.height {
+            return Err(RegionError::OutOfBounds);
+        }
+
+        let source_stride = self.width as usize * 4;
+        let row_bytes = region.width as usize * 4;
+        let mut rgba = Vec::with_capacity(row_bytes * region.height as usize);
+        for row in y..bottom {
+            let start = row as usize * source_stride + x as usize * 4;
+            rgba.extend_from_slice(&self.rgba[start..start + row_bytes]);
+        }
+
+        Ok(Frame {
+            width: region.width,
+            height: region.height,
+            rgba,
+            origin_x: self.origin_x + region.x,
+            origin_y: self.origin_y + region.y,
+            scale_factor: self.scale_factor,
+        })
+    }
 }
 
 /// 截图失败的分类错误，带足够定位上下文（architecture.md §3）。

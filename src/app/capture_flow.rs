@@ -60,11 +60,12 @@ pub enum RegionAction {
     Confirm,
 }
 
-/// 根据动作与选区决定结果：取消时直接返回 Cancelled，不发起抓屏。
+/// 根据动作与选区决定结果：取消时直接返回 Cancelled，不产生图像；
+/// 确认时从冻结帧裁剪选区，不再重新抓屏（避免遮罩隐藏与抓屏之间的竞态）。
 ///
-/// 这是「按 Esc 取消时不产生图像」的可单测判定点；抓屏仍在工作线程执行。
-pub fn capture_region<B: CaptureBackend>(
-    backend: &B,
+/// 这是「按 Esc 取消时不产生图像」的可单测判定点。
+pub fn capture_region(
+    frame: &Frame,
     request: u64,
     action: RegionAction,
     region: Region,
@@ -75,7 +76,9 @@ pub fn capture_region<B: CaptureBackend>(
             region,
             result: CaptureResult {
                 request,
-                outcome: backend.capture_region(&region),
+                outcome: frame
+                    .crop(&region)
+                    .map_err(|err| CaptureError::CaptureFailed(format!("裁剪选区失败：{err}"))),
             },
         },
     }

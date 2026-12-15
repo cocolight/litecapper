@@ -45,65 +45,49 @@ fn zero_area_selection_is_rejected() {
     assert_eq!(err, litecapper::region::RegionError::ZeroArea);
 }
 
-#[test]
-fn cancel_action_produces_no_image() {
-    // 按 Esc 取消时，即使后端会成功抓帧，结果也不含任何图像（ROADMAP #3 验收）。
-    use litecapper::capture::{CaptureBackend, CaptureError, Frame};
-    use litecapper::region::Region;
-
-    struct FixedFrameBackend;
-
-    impl CaptureBackend for FixedFrameBackend {
-        fn capture_primary(&self) -> Result<Frame, CaptureError> {
-            unreachable!("取消路径不应触发抓屏")
-        }
-
-        fn capture_region(&self, region: &Region) -> Result<Frame, CaptureError> {
-            unreachable!("取消路径不应抓选区：{region:?}")
+/// 构造 8×6 的冻结帧：每个像素的 (R,G,B) 编码其坐标，便于断言裁剪来源。
+fn frozen_frame() -> litecapper::capture::Frame {
+    let (width, height) = (8u32, 6u32);
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            rgba.extend_from_slice(&[x as u8, y as u8, 0, 255]);
         }
     }
+    litecapper::capture::Frame {
+        width,
+        height,
+        rgba,
+        origin_x: 100,
+        origin_y: 200,
+        scale_factor: 1.5,
+    }
+}
 
-    let region = Region {
+#[test]
+fn cancel_action_produces_no_image() {
+    // 按 Esc 取消时不产生图像（ROADMAP #3 验收）。
+    let frame = frozen_frame();
+    let region = litecapper::region::Region {
         x: 0,
         y: 0,
         width: 10,
         height: 10,
     };
-    let outcome = capture_flow::capture_region(&FixedFrameBackend, 1, RegionAction::Cancel, region);
+    let outcome = capture_flow::capture_region(&frame, 1, RegionAction::Cancel, region);
     assert_eq!(outcome, capture_flow::RegionOutcome::Cancelled);
 }
 
 #[test]
-fn confirm_action_captures_frame_matching_selection_size() {
-    use litecapper::capture::{CaptureBackend, CaptureError, Frame};
-    use litecapper::region::Region;
-
-    struct SizedBackend;
-
-    impl CaptureBackend for SizedBackend {
-        fn capture_primary(&self) -> Result<Frame, CaptureError> {
-            unreachable!("该测试只走区域抓帧")
-        }
-
-        fn capture_region(&self, region: &Region) -> Result<Frame, CaptureError> {
-            Ok(Frame {
-                width: region.width,
-                height: region.height,
-                rgba: vec![0; region.width as usize * region.height as usize * 4],
-                origin_x: 0,
-                origin_y: 0,
-                scale_factor: 1.0,
-            })
-        }
-    }
-
-    let region = Region {
-        x: 5,
-        y: 6,
-        width: 40,
-        height: 30,
+fn confirm_action_crops_frame_matching_selection_size_and_pixels() {
+    let frame = frozen_frame();
+    let region = litecapper::region::Region {
+        x: 2,
+        y: 1,
+        width: 4,
+        height: 3,
     };
-    let outcome = capture_flow::capture_region(&SizedBackend, 2, RegionAction::Confirm, region);
+    let outcome = capture_flow::capture_region(&frame, 2, RegionAction::Confirm, region);
     match outcome {
         capture_flow::RegionOutcome::Captured {
             region: got_region,
@@ -111,9 +95,21 @@ fn confirm_action_captures_frame_matching_selection_size() {
         } => {
             assert_eq!(got_region, region);
             assert_eq!(result.request, 2);
-            let frame = result.outcome.expect("确认路径应抓到帧");
-            assert_eq!((frame.width, frame.height), (40, 30));
-            assert!(frame.has_consistent_buffer());
+            let cropped = result.outcome.expect("确认路径应裁剪出帧");
+            assert_eq!((cropped.width, cropped.height), (4, 3));
+            assert!(cropped.has_consistent_buffer());
+            assert_eq!((cropped.origin_x, cropped.origin_y), (102, 201));
+            assert_eq!(cropped.scale_factor, 1.5);
+            for y in 0..3u8 {
+                for x in 0..4u8 {
+                    let i = (y as usize * 4 + x as usize) * 4;
+                    assert_eq!(
+                        &cropped.rgba[i..i + 4],
+                        &[x + 2, y + 1, 0, 255],
+                        "裁剪像素应来自冻结帧对应坐标"
+                    );
+                }
+            }
         }
         capture_flow::RegionOutcome::Cancelled => panic!("确认路径不应取消"),
     }
