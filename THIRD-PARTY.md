@@ -19,6 +19,8 @@
 | xcap | 0.10.1（`Cargo.toml` 固定次版本） | Apache-2.0 | Windows 主屏抓帧后端（`CaptureBackend` 实现） | 是（Windows 构建静态链接进二进制） | 仅在 `cfg(windows)` 依赖；Linux/其他平台不编译，避免引入其系统库与 git 依赖链（ADR-0004） |
 | image | 0.25（`Cargo.toml` 声明，仅 `png` feature） | MIT OR Apache-2.0 | PNG 编码与回读（`src/export/png.rs`） | 是（静态链接进二进制） | `default-features = false, features = ["png"]`，避免拉入默认格式集；与 xcap 传递依赖同版本 |
 | arboard | 3.7（`Cargo.toml` 声明） | MIT OR Apache-2.0 | Windows 剪贴板图像写入（`src/export/clipboard.rs`） | 是（Windows 构建静态链接进二进制） | 仅在 `cfg(windows)` 依赖；非 Windows 用返回"不支持"的 stub，不引入其系统库依赖链 |
+| tiny-skia | 0.12（`Cargo.toml` 声明） | BSD-3-Clause | 标注矢量光栅化：矩形、箭头（`src/annotate/render.rs`） | 是（静态链接进二进制） | ADR-0005 已定选型；CPU 渲染，无窗口依赖 |
+| cosmic-text | 0.19（`Cargo.toml` 声明） | MIT OR Apache-2.0 | 文字标注的系统字体发现、排版与字形光栅化（`src/annotate/text.rs`） | 是（静态链接进二进制） | ADR-0006；含 harfrust、fontdb、swash 等传递依赖 |
 
 说明：
 

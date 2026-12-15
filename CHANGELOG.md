@@ -11,6 +11,9 @@
 
 ### Added
 
+- ROADMAP #5 标注：`Annotation` 模型、`AnnotationModel` 快照式撤销/重做、工具注册表与 `tiny-skia` CPU 渲染（预览与导出共用）
+- 标注编辑窗口：矩形/箭头/文字标注、撤销/重做、导出合成帧；`src/annotate/geometry.rs` 处理画布留黑边与高 DPI 换算
+- 文字标注用 `cosmic-text` 做系统字体发现与排版（理由：中文回退与跨平台可测，见 ADR-0006）
 - ROADMAP #4 导出：`ExportTarget` trait + `PngTarget`/`ClipboardTarget`，最近帧存 `LatestFrame`，点「导出」在工作线程写 PNG 并复制剪贴板（理由：编码不阻塞 UI）
 - 导出固定目录与时间戳命名（`src/export/naming.rs`），PNG 与剪贴板往返验收测试
 - ROADMAP #3 区域截图：`Selection::to_region` 集中做拖动归一化、DPI 换算与越界裁剪（理由：换算只在 region/，UI 不自行算）

@@ -27,8 +27,8 @@
 | 截图后端 | `xcap` 0.10.1，经 `CaptureBackend` trait 访问（仅 `cfg(windows)` 编译） | 已引入（ROADMAP #2） | ADR-0004 |
 | 平台范围 | Windows 优先；Linux 仅保留编译与纯逻辑测试 | 已定 | ADR-0004 |
 | 图像缓冲 | `image` crate（仅 `png` feature），统一 RGBA8 物理像素 | 已引入（ROADMAP #4） | ADR-0004 |
-| 标注渲染 | `tiny-skia` 0.12.0，独立数据模型 + CPU 光栅化 | 随 ROADMAP #5 引入 | ADR-0005 |
-| 文字标注 | 实现文字功能时单独选型，先确认许可 | 待选型 | ADR-0005 |
+| 标注渲染 | `tiny-skia` 0.12.0，独立数据模型 + CPU 光栅化 | 已引入（ROADMAP #5） | ADR-0005 |
+| 文字标注 | `cosmic-text` 0.19，系统字体发现 + 排版 + 字形光栅化 | 已引入（ROADMAP #5） | ADR-0006 |
 | 剪贴板 | `arboard`（仅 `cfg(windows)`），非 Windows 用 stub | 已引入（ROADMAP #4） | ADR-0004 |
 | 全局快捷键 / 托盘 | `global-hotkey` / `tray-icon`（候选） | 随 ROADMAP #6 选定并登记 | 未决策 |
 | 错误处理 | `thiserror`（候选），模块内类型化错误 | 实现错误处理时选定 | 未决策 |
@@ -77,7 +77,8 @@
 |---|---|---|---|---|
 | 入口与界面接线 | main | `src/main/`（当前为单文件 `src/main.rs`）与 `src/ui/main.slint` | 创建 `MainWindow`、用 `as_weak` 注册回调、经 `status` 属性回报结果 | 每个功能都另起一个 `Window` 或自己建一套回调接线 |
 | 库入口 | lib | `src/lib.rs` | 暴露领域模块供二进制与集成测试使用，`main.rs` 只做入口与接线 | 把业务逻辑写进 `main.rs` 导致测试无法引用 |
-| 应用编排 | app | `src/app/`（`capture_flow.rs`） | 抓屏请求编排：epoch 编号 + 结果绑定，纯逻辑可单测 | 在 UI 回调里直接抓屏；跳过 epoch 让过期结果覆盖最新状态 |
+| 应用编排 | app | `src/app/`（`capture_flow.rs` / `annotate_flow.rs`） | 抓屏与标注会话编排：epoch 编号 + 结果绑定，纯逻辑可单测 | 在 UI 回调里直接抓屏或改标注模型；跳过 epoch 让过期结果覆盖最新状态 |
+| 标注 | annotate | `src/annotate/`（`Annotation`/`AnnotationModel` + `render` + `tools` + `geometry` + `text`） | 独立数据模型、撤销/重做在模型层、预览与导出共用 `render()`、画布坐标换算纯函数 | 在 Slint 里维护标注模型或自行绘制导出图；把逻辑/物理换算写进回调 |
 | 抓屏后端接入 | capture | `src/capture/`（`CaptureBackend` trait + `Frame` + `XcapBackend`） | trait 定义后端接缝、平台实现收在 `#[cfg]` 子模块、`Frame` 统一 RGBA8 物理像素 | 在业务代码里直接调 `xcap`；把平台分支散落到领域模块 |
 | 选区与坐标换算 | region | `src/region/geometry.rs`（`Selection` / `Region`） | 纯函数做反向拖动归一化、DPI 换算、越界裁剪、零面积拒绝；UI 只传逻辑像素 | 在 Slint 或回调里临时算逻辑/物理换算；把拖选归一化散落到 main.rs |
 | 导出 | export | `src/export/`（`ExportTarget` trait + `PngTarget`/`ClipboardTarget` + `naming`） | 目标实现 trait、编码与剪贴板写入在工作线程、命名路径放纯函数 | 在 UI 线程编码 PNG；把保存路径写死在 main.rs |
