@@ -11,7 +11,8 @@
 
 ### Added
 
--
+- Rust + Slint 项目骨架：`MainWindow` 主窗口、`capture()` 回调与 `status` 提示，依赖见 `Cargo.toml`
+- 项目许可证定为 PolyForm Noncommercial 1.0.0（禁止商业使用与转售）；Slint 选 Royalty-free 2.0 署名协议（理由：禁止二次打包售卖）
 
 ### Changed
 

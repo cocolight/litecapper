@@ -49,13 +49,17 @@ jobs:
           fi
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
-      # 安装依赖是唯一必须由搭建者填的一步：CI 不知道你的运行时。
-      # 骨架刚生成时 CI 必红，这是刻意的 —— 占位空转会制造「绿的空壳」，
-      # 让人误以为测试跑过了。填实后把本 step 换成真实命令，不要留 `|| true`。
-      - name: 安装依赖（未就绪）
+      # 安装依赖：Rust 工具链（含 rustfmt / clippy）、Linux 构建 Slint 所需系统库、拉取 crate。
+      - name: 安装依赖
         run: |
-          echo "::error::build.yml 尚未填实：请替换本 step 为真实的依赖安装命令"
-          exit 1
+          set -eu
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+            libxrandr-dev libxi-dev libfontconfig-dev libgl1-mesa-dev pkg-config
+          cargo fetch
 
       # 门禁 + 测试 + Lint 都在这一个脚本里，本地跑同一条命令结果一致。
       # 测试与 Lint 的具体命令在 .agents/test-cmd、.agents/lint-cmd 各填一行。

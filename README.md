@@ -1,26 +1,51 @@
 # litecapper
 
-> 用一句话描述这个项目。
+> 用 Rust + [Slint](https://slint.dev/) 写的轻量桌面截图工具。
 
 ## 功能
 
-- （列出核心功能）
+规划中的首批功能（尚未实现，逐项状态见 [ROADMAP.md](ROADMAP.md)）：
+
+- 全屏截图与区域选择截图
+- 截图复制到剪贴板、保存为 PNG
+- 矩形、箭头、文字标注
+- 全局快捷键与托盘常驻
 
 ## 安装
 
-<!-- TODO: 填写安装依赖的命令 -->
+前置条件：
+
+- Rust 稳定版工具链（支持 edition 2024，即 Rust 1.85 及以上），用 [rustup](https://rustup.rs/) 安装
+- Linux 构建 Slint 还需系统库（Windows / macOS 无需额外安装）
+
+```bash
+# Linux（Debian / Ubuntu）先装系统库
+sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+  libxrandr-dev libxi-dev libfontconfig-dev libgl1-mesa-dev pkg-config
+
+# 拉取 Rust 依赖
+cargo fetch
+```
 
 ## 运行
 
-<!-- TODO: 填写运行命令 -->
+```bash
+cargo run
+```
 
 ## 测试 / 检查
 
-<!-- TODO: 填写测试与静态检查命令 -->
+```bash
+cargo test
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+./scripts/check-all.sh   # 一条命令跑完结构门禁、测试与 Lint，与 CI 同源
+```
 
 ## 目录结构
 
-- `src/` — 源码
+- `src/` — 源码（入口与业务逻辑）
+- `ui/` — Slint 界面定义（`*.slint`），由 `build.rs` 在构建期编译为 Rust 绑定
 - `tests/` — 测试
 - `docs` — 使用者文档（安装、使用、API 参考、教程）；按需自建
 - `.agents/` — 工程协作文档与 AI skill（流程 / 规格 / 架构 / 配置 / 完成定义 / 发版 / ADR / 扩展点）
@@ -30,11 +55,11 @@
 
 ## 开发约定
 
-- 分支：默认分支（`main` 或 `master`）为保护分支，功能走 `feature/<名称>`。
+- 分支：默认分支 `main` 为保护分支，功能走 `feature/<名称>`。
 - 模块阶段：`vibe` 直接改代码，`baseline` 先改规格再改代码。判定依据见 `.agents/workflow.md`。
 - 提交与本地检查：见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 许可证
 
-本项目采用 MIT 许可证，详见 [LICENSE](LICENSE)。
-第三方依赖的许可证另行登记在 [THIRD-PARTY.md](THIRD-PARTY.md)，供合规审查。
+本项目采用 [PolyForm Noncommercial License 1.0.0](LICENSE)：仅允许非商业用途，禁止出售、二次打包售卖等商业使用；分发时须附带本许可证与版权声明。详见 [LICENSE](LICENSE)。
+第三方依赖的许可证另行登记在 [THIRD-PARTY.md](THIRD-PARTY.md)，供合规审查：Slint 按 Royalty-free 2.0 使用，需保留 Slint 署名（见该文件备注）。

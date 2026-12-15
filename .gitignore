@@ -25,3 +25,7 @@ out/
 .env.*
 !.env.example
 !*.env.example
+
+# Rust / Cargo（Cargo.lock 随应用一起提交，不忽略）
+/target/
+**/*.rs.bk

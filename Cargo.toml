@@ -1,0 +1,13 @@
+[package]
+name = "litecapper"
+version = "0.1.0"
+edition = "2024"
+description = "用 Rust + Slint 写的轻量截图工具"
+license = "PolyForm-Noncommercial-1.0.0"
+build = "build.rs"
+
+[dependencies]
+slint = "1.19"
+
+[build-dependencies]
+slint-build = "1.19"

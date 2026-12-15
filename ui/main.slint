@@ -1,0 +1,26 @@
+import { Button } from "std-widgets.slint";
+
+export component MainWindow inherits Window {
+    title: "Litecapper";
+    in-out property <string> status: "就绪";
+    // UI 只负责发出「要截图」的请求，截图逻辑在 Rust 侧（见 src/main.rs）。
+    callback capture();
+
+    VerticalLayout {
+        spacing: 12px;
+        padding: 16px;
+        Text {
+            text: "Litecapper";
+            font-size: 24px;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.status;
+            horizontal-alignment: center;
+        }
+        Button {
+            text: "截图";
+            clicked => { root.capture(); }
+        }
+    }
+}

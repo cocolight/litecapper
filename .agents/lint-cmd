@@ -5,3 +5,5 @@
 # 写法样例见模板仓库 example/ 下各项目的 .agents/lint-cmd。
 #
 # 留空表示暂时不做静态检查（check-all 打印「跳过」）。留空不是通过。
+
+cargo fmt --check && cargo clippy --all-targets -- -D warnings

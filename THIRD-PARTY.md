@@ -14,8 +14,8 @@
 
 | 依赖 | 版本 | 许可证（SPDX） | 用途 | 是否随分发 | 备注 |
 |------|------|----------------|------|-----------|------|
-| （示例）libfoo | 1.2.3 | MIT | 解析配置 | 是（静态链接） | - |
-| （待填） | | | | | |
+| slint | 1.19（`Cargo.toml` 声明；crates.io 当前最新 1.19.1） | GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0 | 桌面 UI 运行时 | 是（静态链接进二进制） | **本项目选用 LicenseRef-Slint-Royalty-free-2.0**（署名方式）：分发前须在应用「关于」界面显示 `AboutSlint` 组件（从顶层菜单可进入），或在下载页展示 Slint 署名徽章；不得移除 Slint 的许可声明，不得单独再分发 Slint 本体。不使用 GPL-3.0-only 或商业许可 |
+| slint-build | 1.19（同上，随 `slint` 版本走） | 同上 | 构建期把 `ui/*.slint` 编译为 Rust 绑定 | 否（仅构建期） | 构建脚本 `build.rs` 依赖 |
 
 说明：
 
@@ -27,4 +27,4 @@
 
 ## 与 LICENSE 的区别
 
-`LICENSE` 是**本项目自身**的许可证（默认 MIT）。本文件记录**本项目所依赖的第三方**许可证，二者不混。
+`LICENSE` 是**本项目自身**的许可证（当前为 PolyForm Noncommercial 1.0.0，禁止商业使用与二次打包售卖）。本文件记录**本项目所依赖的第三方**许可证，二者不混。

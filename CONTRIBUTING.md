@@ -28,10 +28,20 @@
 git config core.hooksPath .githooks
 ```
 
-一条命令跑完全部检查，与 CI 同源：
+一条命令跑完全部检查，与 CI 同源（先按下节装好 Rust 工具链）：
 
 ```bash
 ./scripts/check-all.sh
+```
+
+也可以单独跑各项（与 `AGENTS.md` §2 命令表逐字一致）：
+
+```bash
+cargo fetch                                # 安装依赖
+cargo run                                  # 运行
+cargo test                                 # 测试（写入 .agents/test-cmd）
+cargo clippy --all-targets -- -D warnings  # Lint（写入 .agents/lint-cmd）
+cargo fmt --check                          # 格式化检查
 ```
 
 结构类断言只有一份，在 `scripts/check-fast.sh`；测试与 Lint 命令各写在 `.agents/test-cmd`、`.agents/lint-cmd` 一行里。其余命令（安装依赖 / 运行 / 格式化检查）按本项目技术栈填写，须与 `AGENTS.md` §2「常用命令」完全一致。
@@ -61,4 +71,4 @@ git config core.hooksPath .githooks
 
 ## 许可证
 
-本项目采用 MIT 许可证，详见 [LICENSE](LICENSE)。
+本项目采用 [PolyForm Noncommercial License 1.0.0](LICENSE)：仅限非商业用途，禁止出售、二次打包售卖等商业使用，详见 [LICENSE](LICENSE)。
