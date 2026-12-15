@@ -2,6 +2,7 @@
 
 use litecapper::app::capture_flow;
 use litecapper::capture::{CaptureBackend, CaptureError, Frame};
+use litecapper::region::Region;
 
 /// 返回固定尺寸帧的假后端，用来断言 capture() 的结果绑定行为。
 struct FixedFrameBackend;
@@ -17,6 +18,19 @@ impl CaptureBackend for FixedFrameBackend {
             scale_factor: 1.0,
         })
     }
+
+    fn capture_region(&self, region: &Region) -> Result<Frame, CaptureError> {
+        // 按请求的选区尺寸产出等尺寸帧，便于断言「帧尺寸等于选区尺寸」。
+        let len = region.width as usize * region.height as usize * 4;
+        Ok(Frame {
+            width: region.width,
+            height: region.height,
+            rgba: vec![0; len],
+            origin_x: 0,
+            origin_y: 0,
+            scale_factor: 1.0,
+        })
+    }
 }
 
 /// 恒定失败的假后端，用来断言错误是否被原样透传。
@@ -24,6 +38,10 @@ struct FailingBackend;
 
 impl CaptureBackend for FailingBackend {
     fn capture_primary(&self) -> Result<Frame, CaptureError> {
+        Err(CaptureError::NoPrimaryMonitor)
+    }
+
+    fn capture_region(&self, _region: &Region) -> Result<Frame, CaptureError> {
         Err(CaptureError::NoPrimaryMonitor)
     }
 }

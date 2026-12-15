@@ -4,6 +4,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::capture::{CaptureBackend, CaptureError, Frame};
+use crate::region::Region;
 
 /// 请求编号生成器。每次抓屏请求取一个新号，结果回传时比对是否仍为最新。
 #[derive(Debug, Default)]
@@ -35,5 +36,47 @@ pub fn capture<B: CaptureBackend>(backend: &B, request: u64) -> CaptureResult {
     CaptureResult {
         request,
         outcome: backend.capture_primary(),
+    }
+}
+
+/// 区域截图的最终结果。取消时不产生图像（ROADMAP #3 验收）。
+#[derive(Clone, Debug, PartialEq)]
+pub enum RegionOutcome {
+    /// 用户取消，无图像产生。
+    Cancelled,
+    /// 抓到图像，携带主屏局部物理像素选区与帧。
+    Captured {
+        region: Region,
+        result: CaptureResult,
+    },
+}
+
+/// 区域截图的内部状态：用户拖选完成或取消。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RegionAction {
+    /// 用户按 Esc 取消。
+    Cancel,
+    /// 用户确认选区。
+    Confirm,
+}
+
+/// 根据动作与选区决定结果：取消时直接返回 Cancelled，不发起抓屏。
+///
+/// 这是「按 Esc 取消时不产生图像」的可单测判定点；抓屏仍在工作线程执行。
+pub fn capture_region<B: CaptureBackend>(
+    backend: &B,
+    request: u64,
+    action: RegionAction,
+    region: Region,
+) -> RegionOutcome {
+    match action {
+        RegionAction::Cancel => RegionOutcome::Cancelled,
+        RegionAction::Confirm => RegionOutcome::Captured {
+            region,
+            result: CaptureResult {
+                request,
+                outcome: backend.capture_region(&region),
+            },
+        },
     }
 }

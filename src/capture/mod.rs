@@ -46,10 +46,13 @@ impl std::error::Error for CaptureError {}
 
 /// 抓屏后端。实现只经此接缝接入，调用方不感知具体库（ADR-0004）。
 ///
-/// 当前只覆盖单帧抓主屏（ROADMAP #2）；区域抓帧、窗口抓帧留到对应里程碑扩展，
-/// 不提前定义空接口。
+/// 当前覆盖单帧抓主屏（ROADMAP #2）与抓主屏选区（ROADMAP #3）；
+/// 窗口抓帧留到对应里程碑扩展，不提前定义空接口。
 pub trait CaptureBackend {
     fn capture_primary(&self) -> Result<Frame, CaptureError>;
+
+    /// 抓主屏中一段矩形选区；region 为主屏局部坐标的物理像素（ADR-0004 §2/§5）。
+    fn capture_region(&self, region: &crate::region::Region) -> Result<Frame, CaptureError>;
 }
 
 // 平台实现：Windows 走 xcap；其余平台保留编译，但运行时明确返回不支持，
