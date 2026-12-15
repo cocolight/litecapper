@@ -95,3 +95,72 @@ fn capture_error_display_contains_context() {
     let err = CaptureError::CaptureFailed("测试后端异常".to_string());
     assert!(err.to_string().contains("测试后端异常"));
 }
+
+#[test]
+fn frame_crop_rejects_out_of_bounds_and_zero_area() {
+    use litecapper::region::RegionError;
+
+    let frame = Frame {
+        width: 4,
+        height: 3,
+        rgba: vec![0; 4 * 3 * 4],
+        origin_x: 0,
+        origin_y: 0,
+        scale_factor: 1.0,
+    };
+    let too_wide = Region {
+        x: 2,
+        y: 0,
+        width: 3,
+        height: 1,
+    };
+    assert_eq!(frame.crop(&too_wide), Err(RegionError::OutOfBounds));
+
+    let negative = Region {
+        x: -1,
+        y: 0,
+        width: 1,
+        height: 1,
+    };
+    assert_eq!(frame.crop(&negative), Err(RegionError::OutOfBounds));
+
+    let empty = Region {
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 1,
+    };
+    assert_eq!(frame.crop(&empty), Err(RegionError::ZeroArea));
+}
+
+#[test]
+fn frame_crop_preserves_pixels_inside_region() {
+    let mut rgba = Vec::new();
+    for y in 0..3u8 {
+        for x in 0..4u8 {
+            rgba.extend_from_slice(&[x, y, 10, 255]);
+        }
+    }
+    let frame = Frame {
+        width: 4,
+        height: 3,
+        rgba,
+        origin_x: -10,
+        origin_y: 20,
+        scale_factor: 1.25,
+    };
+    let region = Region {
+        x: 1,
+        y: 1,
+        width: 2,
+        height: 2,
+    };
+    let cropped = frame.crop(&region).expect("合法选区应裁剪成功");
+    assert_eq!((cropped.width, cropped.height), (2, 2));
+    assert_eq!((cropped.origin_x, cropped.origin_y), (-9, 21));
+    assert_eq!(cropped.scale_factor, 1.25);
+    assert_eq!(
+        cropped.rgba,
+        vec![1, 1, 10, 255, 2, 1, 10, 255, 1, 2, 10, 255, 2, 2, 10, 255]
+    );
+}

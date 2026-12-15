@@ -155,7 +155,7 @@ litecapper — 用 Rust + Slint 写的轻量截图工具（桌面端）。
 | 模块实际行为（实然） | 源码与测试 |
 | 配置项 / 设置键 | 暂无配置项（引入用户设置时在此登记定义处） |
 | 外部接口契约 | 暂无（纯本地应用，不调用外部服务） |
-| 数据结构与存储 | 暂无持久化数据（截图只在内存中处理；引入存储时在此登记） |
+| 数据结构与存储 | 截图帧只在内存（`src/export/mod.rs` 的 `LatestFrame`）；导出的 PNG 落盘目录与命名规则见 `src/export/naming.rs` |
 | 关键算法或业务规则 | 选区几何与逻辑/物理像素换算在 `src/region/geometry.rs`（`Selection` / `Region`）；其余已定选型见 `.agents/adr/0003`/`0004`/`0005` |
 | 版本号 | `Cargo.toml` 的 `[package].version`（发版时只改这一处，不要在 README 或文档里另抄一份） |
 | 第三方依赖许可证 | `THIRD-PARTY.md`（每引入一个直接依赖须登记：许可证 SPDX 标识、用途、是否随分发） |

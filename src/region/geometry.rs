@@ -70,7 +70,7 @@ impl Selection {
     }
 }
 
-/// 显示器局部坐标的物理像素选区，交给 `CaptureBackend::capture_region`。
+/// 显示器局部坐标的物理像素选区，用于从冻结帧裁剪（`Frame::crop`）及 `CaptureBackend::capture_region`。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Region {
     /// 相对显示器左上角的物理像素偏移（首版遮罩仅覆盖主屏，非负）。

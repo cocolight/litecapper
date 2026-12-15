@@ -10,6 +10,7 @@ export component MainWindow inherits Window {
     // UI 只负责发出「要截图」的请求，截图逻辑在 Rust 侧（见 src/main.rs）。
     callback capture();
     callback capture-region();
+    callback export-image();
 
     VerticalLayout {
         spacing: 12px;
@@ -31,11 +32,15 @@ export component MainWindow inherits Window {
             text: "区域截图";
             clicked => { root.capture-region(); }
         }
+        Button {
+            text: "导出";
+            clicked => { root.export-image(); }
+        }
     }
 }
 
-// 全屏选区遮罩：半透明蒙层 + 一个表示选区的矩形边框。
-// 窗口背景必须是不透明色，半透明靠覆盖其子 Rectangle 实现（Slint 约束）。
+// 全屏选区遮罩：冻结桌面底图 + 半透明蒙层 + 一个表示选区的矩形边框。
+// 窗口背景保留不透明色作兜底（Slint 约束：半透明靠覆盖其子 Rectangle 实现）。
 export component RegionOverlay inherits Window {
     full-screen: true;
     no-frame: true;
@@ -44,6 +49,8 @@ export component RegionOverlay inherits Window {
     callback region-selected(length, length, length, length);
     callback region-cancelled();
 
+    // 进入区域截图时抓取的整屏冻结帧，由 Rust 侧在显示前设置。
+    in property <image> frozen;
     in-out property <bool> selecting: false;
     in-out property <length> sel-x;
     in-out property <length> sel-y;
@@ -82,6 +89,14 @@ export component RegionOverlay inherits Window {
                 }
             }
         }
+    }
+
+    // 冻结桌面底图铺满全屏，坐标与物理像素一一对应。
+    Image {
+        source: root.frozen;
+        width: root.width;
+        height: root.height;
+        image-fit: fill;
     }
 
     // 半透明蒙层覆盖整个窗口。

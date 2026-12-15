@@ -11,6 +11,8 @@
 
 ### Added
 
+- ROADMAP #4 导出：`ExportTarget` trait + `PngTarget`/`ClipboardTarget`，最近帧存 `LatestFrame`，点「导出」在工作线程写 PNG 并复制剪贴板（理由：编码不阻塞 UI）
+- 导出固定目录与时间戳命名（`src/export/naming.rs`），PNG 与剪贴板往返验收测试
 - ROADMAP #3 区域截图：`Selection::to_region` 集中做拖动归一化、DPI 换算与越界裁剪（理由：换算只在 region/，UI 不自行算）
 - `CaptureBackend::capture_region` 与 `RegionOverlay` 全屏遮罩；Esc 取消走 `RegionOutcome::Cancelled`，不产生图像
 - 区域选区纯逻辑测试与 Windows 真实区域抓帧验收（帧尺寸等于选区物理尺寸）
@@ -30,7 +32,7 @@
 
 ### Fixed
 
--
+- 区域截图遮罩改为显示冻结桌面底图，确认后从冻结帧裁剪选区（理由：消除全屏黑屏与隐藏遮罩后再抓屏的竞态）
 
 ### Removed
 

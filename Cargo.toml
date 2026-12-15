@@ -8,11 +8,14 @@ build = "build.rs"
 
 [dependencies]
 slint = "1.19"
+# PNG 编码（ROADMAP #4）：纯 Rust，仅启用 png feature，避免默认格式集的重量。
+image = { version = "0.25", default-features = false, features = ["png"] }
 
-# 截图后端仅在 Windows 编译：ADR-0004 定 Linux 只保留编译与纯逻辑测试，
-# 且 xcap 的 Linux 依赖链需额外系统库与 git 依赖，不加重 Ubuntu CI 负担。
+# 截图后端与剪贴板仅在 Windows 编译：ADR-0004 定 Linux 只保留编译与纯逻辑测试，
+# 且这些依赖的 Linux 链需额外系统库，不加重 Ubuntu CI 负担。
 [target.'cfg(windows)'.dependencies]
 xcap = "0.10.1"
+arboard = "3.7"
 
 [build-dependencies]
 slint-build = "1.19"
