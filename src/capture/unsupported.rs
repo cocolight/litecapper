@@ -1,0 +1,16 @@
+// 非 Windows 平台的占位后端：保留编译与纯逻辑测试（ADR-0004），
+// 但不承诺截图行为；调用时明确报错，不静默失败。
+
+use super::{CaptureBackend, CaptureError, Frame};
+
+/// 当前平台不支持截图时的后端实现。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UnsupportedBackend;
+
+impl CaptureBackend for UnsupportedBackend {
+    fn capture_primary(&self) -> Result<Frame, CaptureError> {
+        Err(CaptureError::CaptureFailed(
+            "当前平台未实现截图后端（首版仅支持 Windows）".to_string(),
+        ))
+    }
+}

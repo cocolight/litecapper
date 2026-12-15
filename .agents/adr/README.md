@@ -16,3 +16,6 @@
 |------|------|------|
 | [0001](0001-record-architecture-decisions.md) | 采用 ADR 记录架构决策 | 已接受 |
 | [0002](0002-spec-draft-script.md) | 加入规格草稿生成脚本（只搬运事实） | 已接受 |
+| [0003](0003-single-process-layered-architecture.md) | 采用单进程分层架构（Rust 核心 + Slint 薄视图） | 已接受 |
+| [0004](0004-capture-backend.md) | 截图后端与平台范围（Windows 优先，xcap 先行） | 已接受 |
+| [0005](0005-annotation-render.md) | 标注用独立数据模型与 CPU 光栅化（tiny-skia） | 已接受 |

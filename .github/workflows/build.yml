@@ -68,6 +68,25 @@ jobs:
           CHECK_FAST_DIFF_BASE: ${{ steps.diffbase.outputs.ref || 'HEAD' }}
         run: ./scripts/check-all.sh
 
+  # Windows 真实验收：ADR-0004 定 Windows 首版验收平台，真实抓屏须在有图形会话的
+  # Windows runner 上跑；Ubuntu job 只覆盖编译与纯逻辑测试，两者不互相替代。
+  test-windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: 安装依赖
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          cargo fetch
+
+      # 真实抓屏测试（tests/capture_windows.rs）在此执行；无需额外系统库。
+      - name: 门禁与测试
+        shell: bash
+        run: ./scripts/check-all.sh
+
   # 门禁：feat/fix 改了代码却没更新 CHANGELOG，就拦下（防「CHANGELOG 欠账」）。
   # 只在 pull_request 时跑——push 到默认分支时代码已合并，再检查无意义。
   # 三级响应：

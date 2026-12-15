@@ -9,5 +9,10 @@ build = "build.rs"
 [dependencies]
 slint = "1.19"
 
+# 截图后端仅在 Windows 编译：ADR-0004 定 Linux 只保留编译与纯逻辑测试，
+# 且 xcap 的 Linux 依赖链需额外系统库与 git 依赖，不加重 Ubuntu CI 负担。
+[target.'cfg(windows)'.dependencies]
+xcap = "0.10.1"
+
 [build-dependencies]
 slint-build = "1.19"

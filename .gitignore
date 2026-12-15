@@ -32,3 +32,6 @@ out/
 
 # 本地草稿（模板验证反馈，不纳入版本控制）
 TEMPLATE-FEEDBACK.md
+
+# 临时文件（本地）
+/tmp/
