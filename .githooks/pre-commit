@@ -1,0 +1,22 @@
+#!/bin/sh
+# 提交前门禁：仓库内断言（scripts/check-fast.sh）+ 本机增强（存在才调用）。
+#
+# 安装一次（每个 clone 都要做，或写进本地初始化脚本）：
+#   git config core.hooksPath .githooks
+#
+# 断言只有一份，在 scripts/check-fast.sh，CI 调同一个脚本；本文件不复制断言。
+# 本机增强放仓库外（契约见 .agents/local-tooling.md），缺失时静默跳过：
+# 别人的机器不该因缺你的本地脚本而提交不了。
+set -eu
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+./scripts/check-fast.sh
+
+if [ "${AI_HOOKS_DISABLE:-0}" != "1" ]; then
+  LOCAL_HOOKS="${AI_HOOKS_DIR:-$HOME/.config/ai-hooks}"
+  for h in common pre-commit; do
+    [ -f "$LOCAL_HOOKS/$h.sh" ] || continue
+    printf '[local] 执行 %s\n' "$LOCAL_HOOKS/$h.sh"
+    sh "$LOCAL_HOOKS/$h.sh" || { printf '[local] %s 未通过\n' "$LOCAL_HOOKS/$h.sh" >&2; exit 1; }
+  done
+fi

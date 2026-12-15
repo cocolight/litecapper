@@ -1,0 +1,148 @@
+name: build
+
+# 新项目的 CI 门禁骨架。生成后请把下面的占位步骤换成真实命令。
+# 占位是硬失败而不是警告：绿的必是「测过」的，占位空转会制造绿的空壳。
+
+on:
+  push:
+    # 默认分支名按仓库实际情况填：main 与 master 都已知，两者都监听；
+    # 用了别的名字（如 trunk）时把那个名字加进来即可。
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+# runner 镜像显式钉版本，不跟随 ubuntu-latest：隐式跟随会在 GitHub 切换镜像时
+# 让 CI 行为突变（例如系统依赖的包名变化）。升级镜像前请先在分支上验证依赖。
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # ADR 只增不改断言要拿本次改动与基准比对，浅克隆取不到 merge-base
+          fetch-depth: 0
+
+      # 对比基准：PR 取 merge-base，不取 base.sha —— 后者随默认分支前进变化，
+      # 会把主分支已合并的改动（含对 ADR 的合法改动）算进本 PR。
+      # push 取事件前一个提交（before）：只认 HEAD 时工作区无 diff，
+      # 「ADR 只增不改」断言在直推场景会恒绿、等于关闭。
+      # 新分支 / 首次推送取不到 before 时退回 HEAD^，仍取不到才用 HEAD（无可比对历史）。
+      - name: 计算对比基准（PR 用 merge-base，push 用上一提交）
+        id: diffbase
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -eu
+          if [ "$EVENT" = "pull_request" ]; then
+            ref=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
+          elif git rev-parse --verify --quiet "$BASE_SHA^{commit}" >/dev/null 2>&1; then
+            ref=$BASE_SHA
+          elif git rev-parse --verify --quiet "$HEAD_SHA^" >/dev/null 2>&1; then
+            ref=$(git rev-parse "$HEAD_SHA^")
+          else
+            ref=$HEAD_SHA
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      # 安装依赖是唯一必须由搭建者填的一步：CI 不知道你的运行时。
+      # 骨架刚生成时 CI 必红，这是刻意的 —— 占位空转会制造「绿的空壳」，
+      # 让人误以为测试跑过了。填实后把本 step 换成真实命令，不要留 `|| true`。
+      - name: 安装依赖（未就绪）
+        run: |
+          echo "::error::build.yml 尚未填实：请替换本 step 为真实的依赖安装命令"
+          exit 1
+
+      # 门禁 + 测试 + Lint 都在这一个脚本里，本地跑同一条命令结果一致。
+      # 测试与 Lint 的具体命令在 .agents/test-cmd、.agents/lint-cmd 各填一行。
+      - name: 门禁与测试
+        env:
+          CHECK_FAST_DIFF_BASE: ${{ steps.diffbase.outputs.ref || 'HEAD' }}
+        run: ./scripts/check-all.sh
+
+  # 门禁：feat/fix 改了代码却没更新 CHANGELOG，就拦下（防「CHANGELOG 欠账」）。
+  # 只在 pull_request 时跑——push 到默认分支时代码已合并，再检查无意义。
+  # 三级响应：
+  #   - PR 描述含 `[skip changelog]` → 跳过（豁免口，用于纯测试/CI/无行为变化的重构）
+  #   - feat/fix 的代码改动、未更新 CHANGELOG → 失败（硬拦）
+  #   - 非 feat/fix 的代码改动、未更新 CHANGELOG → 仅 warning（不阻断）
+  # 要让它真正阻断合并，请在分支保护里把这个 job 一并设为 required status check。
+  changelog:
+    name: Changelog gate
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # 需要 base..head 的完整历史才能 diff
+
+      - name: 检查 feat/fix 是否更新了 CHANGELOG
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SKIP_CHANGELOG: ${{ contains(github.event.pull_request.body, '[skip changelog]') }}
+        run: |
+          set -eu
+          # 1) 豁免口：PR 描述显式声明 [skip changelog]
+          if [ "$SKIP_CHANGELOG" = "true" ]; then
+            echo "PR 含 [skip changelog]，跳过检查"
+            exit 0
+          fi
+          # 2) 本次 PR 改动的文件
+          # diff 基准必须取 merge-base，不能直接用 pull_request.base.sha ——
+          # 后者会随主分支前进而变化，于是主分支在分叉点之后改过的文件（含
+          # CHANGELOG.md）会被算进「本次 PR 的改动」，门禁在 PR 根本没补记录时假绿。
+          MERGE_BASE="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
+          CHANGED="$(git diff --name-only "$MERGE_BASE" "$HEAD_SHA")"
+          # 3) 是否改了「代码」：排除纯文档（.md）与仓库级配置文件
+          CODE_CHANGED="$(printf '%s\n' "$CHANGED" \
+            | grep -vE '\.md$' \
+            | grep -vE '^(LICENSE|\.gitignore|\.gitattributes|\.editorconfig)$' \
+            | grep -v '^docs/' \
+            | head -n 1)"
+          if [ -z "$CODE_CHANGED" ]; then
+            echo "纯文档改动，无需 CHANGELOG"
+            exit 0
+          fi
+          # 4) commit 是否含 feat/fix（用户可见变更）
+          HAS_FEATFIX="$(git log "$MERGE_BASE".."$HEAD_SHA" --pretty=format:%s | grep -E '^(feat|fix)' || true)"
+          # 5) CHANGELOG 是否已更新
+          if printf '%s\n' "$CHANGED" | grep -q '^CHANGELOG.md$'; then
+            echo "CHANGELOG.md 已更新"
+            exit 0
+          fi
+          # 6) feat/fix 硬拦，其余仅提醒
+          if [ -n "$HAS_FEATFIX" ]; then
+            echo "::error::本 PR 含 feat/fix 的代码改动，须在 CHANGELOG.md 的 [Unreleased] 记录（或 PR 描述加 [skip changelog]）"
+            exit 1
+          fi
+          echo "::warning::本 PR 改了代码但未更新 CHANGELOG（非 feat/fix，仅提醒）"
+
+  # 发版守卫：tag 是不可逆的动作，把「前置条件」从文档里的自觉改成可回滚的失败。
+  # 只在推送 v* tag 时运行，与 AGENTS.md §3「发版」的前置清单对齐。
+  release-guard:
+    name: Release guard
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: tag 与 CHANGELOG / ROADMAP 一致性
+        run: |
+          set -eu
+          TAG="${GITHUB_REF#refs/tags/}"
+          VER="${TAG#v}"
+          printf 'tag=%s version=%s\n' "$TAG" "$VER"
+          if ! grep -qE "^## \[$VER\] - " CHANGELOG.md; then
+            printf '::error::CHANGELOG.md 缺少版本节 [%s] - 日期（tag 为 %s）\n' "$VER" "$TAG"
+            exit 1
+          fi
+          if grep -qE '\|[[:space:]]*in-progress[[:space:]]*\|' ROADMAP.md; then
+            printf '::error::ROADMAP.md 仍有 in-progress 行，发版前置未满足\n'
+            exit 1
+          fi
+          printf 'release guard 通过\n'

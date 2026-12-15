@@ -1,0 +1,27 @@
+# 本文件只放技术栈无关的忽略项。
+# 语言 / 工具链相关规则由各项目在末尾按需追加（样例见模板仓库 example/ 下各项目的 .gitignore）。
+
+# 构建产物
+dist/
+build/
+out/
+
+# 临时 / 日志
+*.tmp
+*.log
+
+# 编辑器 / OS
+.DS_Store
+.idea/
+.vscode/
+
+# AI 工具数据（本地，不纳入版本控制）
+.workbuddy/
+
+# 密钥（绝不提交）
+*.key
+*.pem
+.env
+.env.*
+!.env.example
+!*.env.example

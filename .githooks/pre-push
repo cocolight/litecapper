@@ -1,0 +1,18 @@
+#!/bin/sh
+# 推送前钩子：只挂本机增强（覆盖率、依赖方向、语言 lint 等重活）。
+#
+# 仓库内断言在 check-fast（提交时）与 CI（推送后）已有，这里不重复也不复制。
+# 没有本地脚本时什么都不跑：别人机器上不该因缺你的脚本而推不了。
+# 本机脚本契约见 .agents/local-tooling.md。
+set -eu
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+
+if [ "${AI_HOOKS_DISABLE:-0}" != "1" ]; then
+  LOCAL_HOOKS="${AI_HOOKS_DIR:-$HOME/.config/ai-hooks}"
+  for h in common pre-push; do
+    [ -f "$LOCAL_HOOKS/$h.sh" ] || continue
+    printf '[local] 执行 %s\n' "$LOCAL_HOOKS/$h.sh"
+    sh "$LOCAL_HOOKS/$h.sh" || { printf '[local] %s 未通过\n' "$LOCAL_HOOKS/$h.sh" >&2; exit 1; }
+  done
+fi
