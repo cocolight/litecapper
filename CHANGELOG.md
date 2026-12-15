@@ -11,9 +11,15 @@
 
 ### Added
 
+- ROADMAP #2 全屏截图：`CaptureBackend` trait + `Frame`（RGBA8 物理像素），Windows 用 `xcap` 0.10.1 抓主屏
+- 抓屏在工作线程执行，经 epoch 丢弃过期结果，UI 经 `status` 回报尺寸（理由：Linux 不引入 xcap 系统库依赖链，仅保留编译与纯逻辑测试）
+- 集成测试：跨平台抓屏流程纯逻辑测试 + Windows 真实验收测试（帧尺寸等于主屏物理分辨率）
+- CI 新增 `test-windows` job（windows-2022），在有图形会话的 runner 上跑真实抓屏验收
 - Rust + Slint 项目骨架：`MainWindow` 主窗口、`capture()` 回调与 `status` 提示，依赖见 `Cargo.toml`
 - Slint 主窗口设置 360×260 默认尺寸；骨架验收通过：启动出现 `Litecapper` 主窗口，点「截图」后状态由「就绪」变为「截图功能尚未实现」
 - 项目许可证定为 PolyForm Noncommercial 1.0.0（禁止商业使用与转售）；Slint 选 Royalty-free 2.0 署名协议（理由：禁止二次打包售卖）
+- 新增 ADR-0003/0004/0005：单进程分层、截图后端与平台范围（Windows 优先、xcap 先行）、标注渲染（tiny-skia）
+- 架构文档补充技术选型索引表：已定项（Slint、xcap、tiny-skia、平台范围）与待定项（文字、剪贴板、错误处理）
 
 ### Changed
 

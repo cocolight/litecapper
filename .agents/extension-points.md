@@ -41,6 +41,14 @@
 3. **只拒绝，不自动修复**：检查脚本不得改文件，自动修复会掩盖失败原因。
 4. 阈值（行数、字符数）改动时同回合改注释里的说明，阈值与说明必须一致。
 
+## 加截图后端、标注工具或导出目标
+
+1. 先读 `.agents/adr/0003-single-process-layered-architecture.md`、`0004-capture-backend.md`、`0005-annotation-render.md`，确认走既有接缝而不是另起一套。
+2. 截图后端：在 `src/capture/` 增加 `CaptureBackend` 实现，不改调用方；坐标保持物理像素，换算只放 `src/region/`。
+3. 标注工具：在 `src/annotate/` 的工具注册表登记 id、命中测试与渲染函数，预览与导出共用同一渲染器。
+4. 导出目标：在 `src/export/` 增加导出实现，编码与写盘不放在 UI 线程。
+5. 新增依赖同步 `THIRD-PARTY.md` 与 `CHANGELOG.md`。
+
 ## 记一次决策
 
 - 小决策：`CHANGELOG.md` 条目末尾「（理由：一句话）」。

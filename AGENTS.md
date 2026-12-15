@@ -26,7 +26,7 @@ litecapper — 用 Rust + Slint 写的轻量截图工具（桌面端）。
 | 查某模块的规格与状态 | `.agents/specs/README.md` |
 | 记录一轮探索 | `logs/README.md` |
 | 判断「算不算做完」 | `.agents/definition-of-done.md` |
-| 改代码前确认分层、依赖方向、腐化信号 | `.agents/architecture.md` |
+| 改代码前确认分层、依赖方向、腐化信号 | `.agents/architecture.md`；选型取舍先查 `.agents/adr/` |
 | 配置仓库 / CI / 分支保护 / 依赖安全 | `.agents/configuration.md` |
 | 打 tag、建 Release | `.agents/releasing.md` |
 | 动手前查「要加 X 改哪里」 | `.agents/extension-points.md` |
@@ -156,7 +156,7 @@ litecapper — 用 Rust + Slint 写的轻量截图工具（桌面端）。
 | 配置项 / 设置键 | 暂无配置项（引入用户设置时在此登记定义处） |
 | 外部接口契约 | 暂无（纯本地应用，不调用外部服务） |
 | 数据结构与存储 | 暂无持久化数据（截图只在内存中处理；引入存储时在此登记） |
-| 关键算法或业务规则 | 暂无（首批功能未实现；实现时在此登记唯一事实源） |
+| 关键算法或业务规则 | 当前尚无实现；已定架构与选型见 `.agents/adr/0003`（单进程分层）、`0004`（截图后端）、`0005`（标注渲染），实现后在代码中登记唯一事实源 |
 | 版本号 | `Cargo.toml` 的 `[package].version`（发版时只改这一处，不要在 README 或文档里另抄一份） |
 | 第三方依赖许可证 | `THIRD-PARTY.md`（每引入一个直接依赖须登记：许可证 SPDX 标识、用途、是否随分发） |
 
