@@ -3,6 +3,7 @@
 #![cfg(windows)]
 
 use litecapper::capture::{CaptureBackend, XcapBackend};
+use litecapper::region::Region;
 
 #[test]
 fn primary_capture_matches_monitor_physical_resolution() {
@@ -19,5 +20,21 @@ fn primary_capture_matches_monitor_physical_resolution() {
 
     assert_eq!(frame.width, expected_width, "帧宽应等于主屏物理宽度");
     assert_eq!(frame.height, expected_height, "帧高应等于主屏物理高度");
+    assert!(frame.has_consistent_buffer(), "RGBA8 缓冲长度应等于宽×高×4");
+}
+
+#[test]
+fn region_capture_matches_requested_physical_size() {
+    let region = Region {
+        x: 10,
+        y: 10,
+        width: 64,
+        height: 48,
+    };
+
+    let frame = XcapBackend.capture_region(&region).expect("区域抓帧应成功");
+
+    assert_eq!(frame.width, region.width, "帧宽应等于选区物理宽度");
+    assert_eq!(frame.height, region.height, "帧高应等于选区物理高度");
     assert!(frame.has_consistent_buffer(), "RGBA8 缓冲长度应等于宽×高×4");
 }

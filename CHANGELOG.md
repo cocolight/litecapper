@@ -11,6 +11,9 @@
 
 ### Added
 
+- ROADMAP #3 区域截图：`Selection::to_region` 集中做拖动归一化、DPI 换算与越界裁剪（理由：换算只在 region/，UI 不自行算）
+- `CaptureBackend::capture_region` 与 `RegionOverlay` 全屏遮罩；Esc 取消走 `RegionOutcome::Cancelled`，不产生图像
+- 区域选区纯逻辑测试与 Windows 真实区域抓帧验收（帧尺寸等于选区物理尺寸）
 - ROADMAP #2 全屏截图：`CaptureBackend` trait + `Frame`（RGBA8 物理像素），Windows 用 `xcap` 0.10.1 抓主屏
 - 抓屏在工作线程执行，经 epoch 丢弃过期结果，UI 经 `status` 回报尺寸（理由：Linux 不引入 xcap 系统库依赖链，仅保留编译与纯逻辑测试）
 - 集成测试：跨平台抓屏流程纯逻辑测试 + Windows 真实验收测试（帧尺寸等于主屏物理分辨率）

@@ -13,7 +13,7 @@
 |---|------|------|------|------|------|------|----------|
 | 1 | 应用骨架：主窗口启动与 `capture()` 回调接线 | `src/main.rs`、`src/ui/main.slint` | vibe | feature/app-shell | done | - | `cargo build` 通过；启动后出现标题为 `Litecapper` 的主窗口，点「截图」按钮状态文字变化 |
 | 2 | 全屏截图：捕获主屏全部像素 | `src/capture/` | vibe | feature/capture-fullscreen | done | 1 | 触发全屏截图后在内存得到一张宽高等于主屏物理分辨率的 RGBA8 图像；纯逻辑部分 `cargo test` 通过，真实抓屏在 Windows runner 上验收（CI 需先增加 Windows runner，见 ADR-0004） |
-| 3 | 区域截图：拖选矩形范围并只保留选区 | `src/region/`、`src/ui/` | vibe | feature/capture-region | planned | 2 | 拖选输出的内存图像宽高等于选区像素尺寸；按 Esc 取消时不产生图像（落盘与剪贴板属 #4 导出，不在本项验收） |
+| 3 | 区域截图：拖选矩形范围并只保留选区 | `src/region/`、`src/ui/` | vibe | feature/capture-region | done | 2 | 拖选输出的内存图像宽高等于选区像素尺寸；按 Esc 取消时不产生图像（落盘与剪贴板属 #4 导出，不在本项验收） |
 | 4 | 导出：复制到剪贴板 / 保存为 PNG | `src/export/` | vibe | feature/export | planned | 2 | 复制后剪贴板可粘贴出同尺寸图像；保存后磁盘上的文件可被系统图片查看器打开且尺寸一致 |
 | 5 | 标注：矩形、箭头、文字叠加到截图上 | `src/annotate/`、`src/ui/` | vibe | feature/annotate | planned | 3 | 添加标注并导出后，导出图在对应坐标的像素与未标注图不同；撤销一步后恢复原图像 |
 | 6 | 全局快捷键与托盘常驻 | `src/platform/` | vibe | feature/hotkey-tray | planned | 1 | 主窗口关闭后进程驻留托盘；按全局快捷键无需切换窗口即可进入区域截图 |

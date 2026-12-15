@@ -5,7 +5,7 @@
 
 ## 1. 目录结构
 
-- `src/` — 源码（入口与业务逻辑）；按领域模块组织：`app/`（状态机与流程编排）、`capture/`、`region/`、`annotate/`、`export/`、`platform/`。`src/lib.rs` 暴露模块供测试使用，`src/main.rs` 只做入口与回调接线；当前仅有 `src/main.rs`，模块随 ROADMAP 逐项建立
+- `src/` — 源码（入口与业务逻辑）；按领域模块组织：`app/`（状态机与流程编排）、`capture/`、`region/`、`annotate/`、`export/`、`platform/`。`src/lib.rs` 暴露模块供测试使用，`src/main.rs` 只做入口与回调接线；已建 `app/`（编排）与 `capture/`、`region/`（领域模块），其余随 ROADMAP 逐项建立
 - `src/ui/` — Slint 界面定义（`*.slint`），`build.rs` 在构建期调用 `slint-build` 生成 Rust 绑定（`slint::include_modules!()`）
 - `tests/` — 测试
 - `docs/` — 使用者文档（安装、使用、教程），入口 `docs/README.md`
@@ -78,6 +78,7 @@
 | 库入口 | lib | `src/lib.rs` | 暴露领域模块供二进制与集成测试使用，`main.rs` 只做入口与接线 | 把业务逻辑写进 `main.rs` 导致测试无法引用 |
 | 应用编排 | app | `src/app/`（`capture_flow.rs`） | 抓屏请求编排：epoch 编号 + 结果绑定，纯逻辑可单测 | 在 UI 回调里直接抓屏；跳过 epoch 让过期结果覆盖最新状态 |
 | 抓屏后端接入 | capture | `src/capture/`（`CaptureBackend` trait + `Frame` + `XcapBackend`） | trait 定义后端接缝、平台实现收在 `#[cfg]` 子模块、`Frame` 统一 RGBA8 物理像素 | 在业务代码里直接调 `xcap`；把平台分支散落到领域模块 |
+| 选区与坐标换算 | region | `src/region/geometry.rs`（`Selection` / `Region`） | 纯函数做反向拖动归一化、DPI 换算、越界裁剪、零面积拒绝；UI 只传逻辑像素 | 在 Slint 或回调里临时算逻辑/物理换算；把拖选归一化散落到 main.rs |
 
 维护约定：
 
