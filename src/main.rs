@@ -12,6 +12,7 @@ use litecapper::app::annotate_flow::AnnotationSession;
 use litecapper::app::capture_flow::{self, RegionAction};
 use litecapper::capture::Frame;
 use litecapper::export::{ExportReport, LatestFrame};
+use litecapper::platform::{self, PlatformEvent};
 use litecapper::region::Selection;
 
 #[cfg(not(windows))]
@@ -80,53 +81,7 @@ fn main() {
         let epoch_ui = Arc::clone(&epoch);
         let frozen_ui = Arc::clone(&frozen);
         app.on_capture_region(move || {
-            if let (Some(app), Some(_overlay)) = (weak_app.upgrade(), weak_overlay.upgrade()) {
-                app.set_status("区域截图：准备中…".into());
-            }
-
-            let request = epoch_ui.begin();
-            let weak_app_thread = weak_app.clone();
-            let weak_overlay_thread = weak_overlay.clone();
-            let epoch_thread = Arc::clone(&epoch_ui);
-            let frozen_thread = Arc::clone(&frozen_ui);
-
-            thread::spawn(move || {
-                let backend = make_backend();
-                let result = capture_flow::capture(&backend, request);
-                let _ = slint::invoke_from_event_loop(move || {
-                    // 过期结果直接丢弃（ADR-0003）：只响应最新一次点击。
-                    if !epoch_thread.is_current(result.request) {
-                        return;
-                    }
-                    let (Some(app), Some(overlay)) =
-                        (weak_app_thread.upgrade(), weak_overlay_thread.upgrade())
-                    else {
-                        return;
-                    };
-                    match result.outcome {
-                        Ok(frame) => {
-                            if !frame.has_consistent_buffer() {
-                                app.set_status("截图数据不完整，无法进入区域截图".into());
-                                return;
-                            }
-                            overlay.set_frozen(frame_to_image(&frame));
-                            match frozen_thread.lock() {
-                                Ok(mut slot) => *slot = Some(frame),
-                                Err(_) => {
-                                    app.set_status("截图状态异常，请重试".into());
-                                    return;
-                                }
-                            }
-                            // 先设好底图再显示，首帧就是冻结画面而不是黑屏。
-                            overlay.show().expect("显示选区遮罩失败");
-                            app.set_status("区域截图：拖动选择范围，Esc 取消".into());
-                        }
-                        Err(err) => {
-                            app.set_status(format!("{err}").into());
-                        }
-                    }
-                });
-            });
+            start_region_capture(&weak_app, &weak_overlay, &epoch_ui, &frozen_ui);
         });
     }
 
@@ -543,7 +498,100 @@ fn main() {
         });
     }
 
-    app.run().expect("运行 GUI 失败");
+    // ---- 托盘与全局快捷键（ROADMAP #6，仅 Windows）----
+    let weak_app_platform = app.as_weak();
+    let weak_overlay_platform = overlay.as_weak();
+    let epoch_platform = Arc::clone(&epoch);
+    let frozen_platform = Arc::clone(&frozen);
+    let platform_result = platform::Platform::start(move |event| {
+        let weak_app = weak_app_platform.clone();
+        let weak_overlay = weak_overlay_platform.clone();
+        let epoch = Arc::clone(&epoch_platform);
+        let frozen = Arc::clone(&frozen_platform);
+        let _ = slint::invoke_from_event_loop(move || match event {
+            PlatformEvent::ShowWindow => {
+                if let Some(app) = weak_app.upgrade() {
+                    app.window().set_minimized(false);
+                    app.show().expect("显示主窗口失败");
+                }
+            }
+            PlatformEvent::CaptureRegion => {
+                start_region_capture(&weak_app, &weak_overlay, &epoch, &frozen);
+            }
+            PlatformEvent::Quit => {
+                let _ = slint::quit_event_loop();
+            }
+        });
+    });
+
+    match platform_result {
+        Ok(platform) => {
+            // 托盘常驻：主窗口关闭后事件循环继续运行，直到托盘「退出」。
+            app.show().expect("显示主窗口失败");
+            let _ = slint::run_event_loop_until_quit();
+            drop(platform);
+        }
+        Err(err) => {
+            app.set_status(format!("{err}").into());
+            app.run().expect("运行 GUI 失败");
+        }
+    }
+}
+
+/// 触发一次区域截图：抓整屏作为冻结底图后显示遮罩（主窗口按钮与全局快捷键共用）。
+fn start_region_capture(
+    weak_app: &slint::Weak<MainWindow>,
+    weak_overlay: &slint::Weak<RegionOverlay>,
+    epoch: &Arc<capture_flow::Epoch>,
+    frozen: &Arc<Mutex<Option<Frame>>>,
+) {
+    if let (Some(app), Some(_overlay)) = (weak_app.upgrade(), weak_overlay.upgrade()) {
+        app.set_status("区域截图：准备中…".into());
+    }
+
+    let request = epoch.begin();
+    let weak_app_thread = weak_app.clone();
+    let weak_overlay_thread = weak_overlay.clone();
+    let epoch_thread = Arc::clone(epoch);
+    let frozen_thread = Arc::clone(frozen);
+
+    thread::spawn(move || {
+        let backend = make_backend();
+        let result = capture_flow::capture(&backend, request);
+        let _ = slint::invoke_from_event_loop(move || {
+            // 过期结果直接丢弃（ADR-0003）：只响应最新一次触发。
+            if !epoch_thread.is_current(result.request) {
+                return;
+            }
+            let (Some(app), Some(overlay)) =
+                (weak_app_thread.upgrade(), weak_overlay_thread.upgrade())
+            else {
+                return;
+            };
+            match result.outcome {
+                Ok(frame) => {
+                    if !frame.has_consistent_buffer() {
+                        app.set_status("截图数据不完整，无法进入区域截图".into());
+                        return;
+                    }
+                    overlay.set_frozen(frame_to_image(&frame));
+                    match frozen_thread.lock() {
+                        Ok(mut slot) => *slot = Some(frame),
+                        Err(_) => {
+                            app.set_status("截图状态异常，请重试".into());
+                            return;
+                        }
+                    }
+                    // 先设好底图再显示，首帧就是冻结画面而不是黑屏。
+                    overlay.show().expect("显示选区遮罩失败");
+                    app.set_status("区域截图：拖动选择范围，Esc 取消".into());
+                }
+                Err(err) => {
+                    app.set_status(format!("{err}").into());
+                }
+            }
+        });
+    });
 }
 
 /// 把帧转成 Slint 图像（拷贝一份像素给 UI 线程）。

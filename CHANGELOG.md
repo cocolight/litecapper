@@ -11,6 +11,9 @@
 
 ### Added
 
+- ROADMAP #6 全局快捷键与托盘常驻：`src/platform/` 封装 Windows 托盘图标与 `Ctrl+Alt+S` 全局快捷键，非 Windows 明确返回不支持
+- 主窗口关闭后进程驻留托盘，左键托盘或菜单「显示主窗口」恢复窗口，菜单「退出」结束进程（理由：见 ADR-0007）
+- 托盘与快捷键事件经后台线程接收并回到 UI 线程；全局快捷键直接进入区域截图
 - ROADMAP #5 标注：`Annotation` 模型、`AnnotationModel` 快照式撤销/重做、工具注册表与 `tiny-skia` CPU 渲染（预览与导出共用）
 - 标注编辑窗口：矩形/箭头/文字标注、撤销/重做、导出合成帧；`src/annotate/geometry.rs` 处理画布留黑边与高 DPI 换算
 - 文字标注用 `cosmic-text` 做系统字体发现与排版（理由：中文回退与跨平台可测，见 ADR-0006）
