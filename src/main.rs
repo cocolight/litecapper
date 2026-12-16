@@ -9,6 +9,7 @@ use std::time::Duration;
 use slint::ComponentHandle;
 
 use litecapper::annotate;
+use litecapper::app::about;
 use litecapper::app::annotate_flow::AnnotationSession;
 use litecapper::app::capture_flow::{self, RegionAction};
 use litecapper::app::scroll_flow::{self, LongCaptureError, LongCaptureOptions, ScrollDriver};
@@ -44,6 +45,9 @@ fn main() {
     let app = MainWindow::new().expect("创建窗口失败");
     let overlay = RegionOverlay::new().expect("创建选区遮罩失败");
     let editor = AnnotationEditor::new().expect("创建标注窗口失败");
+    let about_window = AboutWindow::new().expect("创建关于窗口失败");
+    about_window.set_app_version(about::project_version().into());
+    about_window.set_license_text(about::PROJECT_LICENSE_TEXT.into());
     let epoch = Arc::new(capture_flow::Epoch::default());
     let latest = LatestFrame::default();
     // 区域截图的冻结底图：抓整屏后存入，拖选确认时从这里裁剪，不覆盖 LatestFrame。
@@ -657,6 +661,25 @@ fn main() {
                     }
                 });
             });
+        });
+    }
+
+    // ---- 关于界面（ROADMAP #8）----
+    {
+        let weak_about = about_window.as_weak();
+        app.on_show_about(move || {
+            if let Some(about_window) = weak_about.upgrade() {
+                about_window.show().expect("显示关于窗口失败");
+            }
+        });
+    }
+
+    {
+        let weak_about = about_window.as_weak();
+        about_window.on_close_requested(move || {
+            if let Some(about_window) = weak_about.upgrade() {
+                about_window.hide().expect("隐藏关于窗口失败");
+            }
         });
     }
 

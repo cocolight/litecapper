@@ -14,7 +14,7 @@
 
 | 依赖 | 版本 | 许可证（SPDX） | 用途 | 是否随分发 | 备注 |
 |------|------|----------------|------|-----------|------|
-| slint | 1.19（`Cargo.toml` 声明；crates.io 当前最新 1.19.1） | GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0 | 桌面 UI 运行时 | 是（静态链接进二进制） | **本项目选用 LicenseRef-Slint-Royalty-free-2.0**（署名方式）：分发前须在应用「关于」界面显示 `AboutSlint` 组件（从顶层菜单可进入），或在下载页展示 Slint 署名徽章；不得移除 Slint 的许可声明，不得单独再分发 Slint 本体。不使用 GPL-3.0-only 或商业许可 |
+| slint | 1.19（`Cargo.toml` 声明；crates.io 当前最新 1.19.1） | GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0 | 桌面 UI 运行时 | 是（静态链接进二进制） | **本项目选用 LicenseRef-Slint-Royalty-free-2.0**（署名方式）：分发前须在应用「关于」界面显示 `AboutSlint` 组件（从顶层菜单可进入），或在下载页展示 Slint 署名徽章；不得移除 Slint 的许可声明，不得单独再分发 Slint 本体。不使用 GPL-3.0-only 或商业许可；关于界面已落点（ROADMAP #8） |
 | slint-build | 1.19（同上，随 `slint` 版本走） | 同上 | 构建期把 `src/ui/*.slint` 编译为 Rust 绑定 | 否（仅构建期） | 构建脚本 `build.rs` 依赖 |
 | xcap | 0.10.1（`Cargo.toml` 固定次版本） | Apache-2.0 | Windows 主屏抓帧后端（`CaptureBackend` 实现） | 是（Windows 构建静态链接进二进制） | 仅在 `cfg(windows)` 依赖；Linux/其他平台不编译，避免引入其系统库与 git 依赖链（ADR-0004） |
 | image | 0.25（`Cargo.toml` 声明，仅 `png` feature） | MIT OR Apache-2.0 | PNG 编码与回读（`src/export/png.rs`） | 是（静态链接进二进制） | `default-features = false, features = ["png"]`，避免拉入默认格式集；与 xcap 传递依赖同版本 |
