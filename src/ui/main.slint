@@ -4,12 +4,13 @@ export component MainWindow inherits Window {
     title: "Litecapper";
     // 显式尺寸：不写时 Slint 按布局最小尺寸建窗，Windows 高 DPI 下会小到裁切内容。
     width: 360px;
-    height: 300px;
+    height: 340px;
 
     in-out property <string> status: "就绪";
     // UI 只负责发出「要截图」的请求，截图逻辑在 Rust 侧（见 src/main.rs）。
     callback capture();
     callback capture-region();
+    callback long-capture();
     callback annotate();
     callback export-image();
 
@@ -23,6 +24,7 @@ export component MainWindow inherits Window {
         }
         Text {
             text: root.status;
+            wrap: word-wrap;
             horizontal-alignment: center;
         }
         Button {
@@ -32,6 +34,10 @@ export component MainWindow inherits Window {
         Button {
             text: "区域截图";
             clicked => { root.capture-region(); }
+        }
+        Button {
+            text: "长截图";
+            clicked => { root.long-capture(); }
         }
         Button {
             text: "标注";
@@ -53,6 +59,11 @@ export component AnnotationEditor inherits Window {
     background: #1e1e1e;
 
     in property <image> preview;
+    // 底图物理尺寸、显示缩放与标注描边物理宽度，用于让橡皮筋预览粗细与最终合成一致。
+    in-out property <float> image-physical-width: 1;
+    in-out property <float> image-physical-height: 1;
+    in-out property <float> display-scale: 1;
+    in-out property <float> annotation-stroke-width: 4;
     in-out property <string> status: "标注：选择工具后在画布上拖动或点击";
     in-out property <int> active-tool: 0;
     in-out property <bool> can-undo: false;
@@ -62,6 +73,8 @@ export component AnnotationEditor inherits Window {
     in-out property <length> anchor-x: 0px;
     in-out property <length> anchor-y: 0px;
     in-out property <bool> dragging: false;
+    // 松开鼠标后保持橡皮筋预览，直到合成后的 preview 到位，避免矩形消失再出现。
+    in-out property <bool> preview-pending: false;
     in-out property <length> drag-start-x: 0px;
     in-out property <length> drag-start-y: 0px;
     in-out property <length> drag-end-x: 0px;
@@ -75,6 +88,72 @@ export component AnnotationEditor inherits Window {
     callback redo();
     callback export-image();
     callback close-requested();
+
+    // 底图像素→画布逻辑像素的缩放比例（按 image-fit: contain）。
+    pure function image-to-view-scale() -> float {
+        let image-w = root.image-physical-width > 0 ? root.image-physical-width : 1;
+        let image-h = root.image-physical-height > 0 ? root.image-physical-height : 1;
+        let scale = root.display-scale > 0 ? root.display-scale : 1;
+        let view-phys-w = (canvas.width / 1px) * scale;
+        let view-phys-h = (canvas.height / 1px) * scale;
+        let ratio-w = view-phys-w / image-w;
+        let ratio-h = view-phys-h / image-h;
+        let ratio = ratio-w < ratio-h ? ratio-w : ratio-h;
+        ratio / scale
+    }
+
+    // 底图物理像素描边宽度换算为屏幕逻辑像素，使橡皮筋预览粗细与最终合成一致。
+    pure function preview-stroke-width() -> length {
+        (root.annotation-stroke-width * root.image-to-view-scale()) * 1px
+    }
+
+    pure function arrow-length() -> float {
+        let dx = (root.drag-end-x - root.drag-start-x) / 1px;
+        let dy = (root.drag-end-y - root.drag-start-y) / 1px;
+        sqrt(dx * dx + dy * dy)
+    }
+
+    pure function arrow-dir-x() -> float {
+        let len = root.arrow-length();
+        len > 0.001 ? ((root.drag-end-x - root.drag-start-x) / 1px) / len : 0
+    }
+
+    pure function arrow-dir-y() -> float {
+        let len = root.arrow-length();
+        len > 0.001 ? ((root.drag-end-y - root.drag-start-y) / 1px) / len : 0
+    }
+
+    // 与 annotate/render.rs 的箭头头部长度一致：max(描边宽×4, 14 物理像素) 与 0.6×长度取较小值。
+    pure function arrow-head-length() -> float {
+        let stroke_head = root.annotation-stroke-width * 4 > 14 ? root.annotation-stroke-width * 4 : 14;
+        let min_head = stroke_head * root.image-to-view-scale();
+        let limit = root.arrow-length() * 0.6;
+        limit < min_head ? limit : min_head
+    }
+
+    pure function arrow-base-x() -> float {
+        (root.drag-end-x / 1px) - root.arrow-dir-x() * root.arrow-head-length()
+    }
+
+    pure function arrow-base-y() -> float {
+        (root.drag-end-y / 1px) - root.arrow-dir-y() * root.arrow-head-length()
+    }
+
+    pure function arrow-left-x() -> float {
+        root.arrow-base-x() - root.arrow-dir-y() * root.arrow-head-length() * 0.5
+    }
+
+    pure function arrow-left-y() -> float {
+        root.arrow-base-y() + root.arrow-dir-x() * root.arrow-head-length() * 0.5
+    }
+
+    pure function arrow-right-x() -> float {
+        root.arrow-base-x() + root.arrow-dir-y() * root.arrow-head-length() * 0.5
+    }
+
+    pure function arrow-right-y() -> float {
+        root.arrow-base-y() - root.arrow-dir-x() * root.arrow-head-length() * 0.5
+    }
 
     VerticalLayout {
         padding: 8px;
@@ -150,8 +229,8 @@ export component AnnotationEditor inherits Window {
                 y: min(root.drag-start-y, root.drag-end-y);
                 width: abs(root.drag-end-x - root.drag-start-x);
                 height: abs(root.drag-end-y - root.drag-start-y);
-                visible: root.dragging && root.active-tool == 0;
-                border-width: 2px;
+                visible: (root.dragging || root.preview-pending) && root.active-tool == 0;
+                border-width: root.preview-stroke-width();
                 border-color: #ff3b30;
                 background: transparent;
             }
@@ -165,11 +244,28 @@ export component AnnotationEditor inherits Window {
                 viewbox-width: parent.width / 1px;
                 viewbox-height: parent.height / 1px;
                 fit: ImageFit.fill;
-                visible: root.dragging && root.active-tool == 1;
+                visible: (root.dragging || root.preview-pending) && root.active-tool == 1;
                 stroke: #ff3b30;
-                stroke-width: 2px;
+                stroke-width: root.preview-stroke-width();
                 MoveTo { x: root.drag-start-x / 1px; y: root.drag-start-y / 1px; }
-                LineTo { x: root.drag-end-x / 1px; y: root.drag-end-y / 1px; }
+                LineTo { x: root.arrow-base-x(); y: root.arrow-base-y(); }
+            }
+            Path {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: parent.width / 1px;
+                viewbox-height: parent.height / 1px;
+                fit: ImageFit.fill;
+                visible: (root.dragging || root.preview-pending) && root.active-tool == 1;
+                fill: #ff3b30;
+                MoveTo { x: root.drag-end-x / 1px; y: root.drag-end-y / 1px; }
+                LineTo { x: root.arrow-left-x(); y: root.arrow-left-y(); }
+                LineTo { x: root.arrow-right-x(); y: root.arrow-right-y(); }
+                Close { }
             }
 
             // 文字锚点标记：细竖线，类似文字插入光标。
@@ -206,6 +302,7 @@ export component AnnotationEditor inherits Window {
                         root.drag-end-y = self.mouse-y;
                     } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.dragging) {
                         root.dragging = false;
+                        root.preview-pending = true;
                         root.drag-end-x = self.mouse-x;
                         root.drag-end-y = self.mouse-y;
                         root.drag-finished(

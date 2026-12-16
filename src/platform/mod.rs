@@ -11,6 +11,26 @@ mod unsupported;
 #[cfg(not(windows))]
 pub use unsupported::Platform;
 
+#[cfg(windows)]
+mod input;
+#[cfg(windows)]
+pub use input::ScrollInput;
+#[cfg(windows)]
+pub use input::WheelTarget;
+
+#[cfg(windows)]
+pub use input::bring_window_to_front;
+
+#[cfg(not(windows))]
+mod input_unsupported;
+#[cfg(not(windows))]
+pub use input_unsupported::ScrollInput;
+#[cfg(not(windows))]
+pub use input_unsupported::WheelTarget;
+
+#[cfg(not(windows))]
+pub use input_unsupported::bring_window_to_front;
+
 use std::fmt;
 
 /// 托盘菜单项 id：显示主窗口。
@@ -69,19 +89,25 @@ pub fn tray_icon_rgba() -> Vec<u8> {
 /// 平台初始化失败。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlatformError {
-    /// 当前平台未实现全局快捷键与托盘。
+    /// 当前平台未实现全局快捷键、托盘或滚动输入。
     Unsupported,
     /// 托盘或快捷键初始化失败，含定位上下文。
     InitFailed(String),
+    /// 光标移动或滚轮注入失败，含定位上下文。
+    ScrollFailed(String),
 }
 
 impl fmt::Display for PlatformError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             PlatformError::Unsupported => {
-                write!(f, "当前平台未实现全局快捷键与托盘（首版仅支持 Windows）")
+                write!(
+                    f,
+                    "当前平台未实现全局快捷键、托盘或滚动输入（首版仅支持 Windows）"
+                )
             }
             PlatformError::InitFailed(msg) => write!(f, "初始化全局快捷键与托盘失败：{msg}"),
+            PlatformError::ScrollFailed(msg) => write!(f, "滚动输入失败：{msg}"),
         }
     }
 }

@@ -6,3 +6,4 @@ pub mod capture;
 pub mod export;
 pub mod platform;
 pub mod region;
+pub mod stitch;

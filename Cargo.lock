@@ -3059,10 +3059,12 @@ dependencies = [
  "cosmic-text",
  "global-hotkey",
  "image",
+ "raw-window-handle",
  "slint",
  "slint-build",
  "tiny-skia 0.12.0",
  "tray-icon",
+ "windows-sys 0.61.2",
  "xcap",
 ]
 
@@ -4768,6 +4770,7 @@ dependencies = [
  "i-slint-renderer-software",
  "once_cell",
  "pin-weak",
+ "raw-window-handle",
  "slint-macros",
  "vtable",
 ]
