@@ -18,4 +18,4 @@
 | 5 | 标注：矩形、箭头、文字叠加到截图上 | `src/annotate/`、`src/ui/` | vibe | feature/annotate | done | 3 | 添加标注并导出后，导出图在对应坐标的像素与未标注图不同；撤销一步后恢复原图像 |
 | 6 | 全局快捷键与托盘常驻 | `src/platform/` | vibe | feature/hotkey-tray | done | 1 | 主窗口关闭后进程驻留托盘；按全局快捷键无需切换窗口即可进入区域截图 |
 | 7 | 长截图：滚动抓帧并拼接为一张长图 | `src/capture/`（抓帧扩展）、`src/stitch/`（新建） | vibe | feature/long-screenshot | done | 3 | 自动滚动抓帧后输出一张高度大于单屏的 PNG；相邻帧重叠区不重复，吸顶元素只出现一次 |
-| 8 | 关于界面：显示 Slint 署名与项目许可证 | `src/ui/`、`src/app/` | vibe | feature/about | planned | 1 | 顶层菜单可进入关于界面，可见 `AboutSlint` 署名与项目许可证全文入口 |
+| 8 | 关于界面：显示 Slint 署名与项目许可证 | `src/ui/`、`src/app/` | vibe | feature/about | done | 1 | 顶层菜单可进入关于界面，可见 `AboutSlint` 署名与项目许可证全文入口 |

@@ -11,6 +11,8 @@
 
 ### Added
 
+- ROADMAP #8 关于界面：顶层「帮助」菜单打开关于窗口，显示 `AboutSlint` 署名与项目许可证全文（理由：Slint 署名协议要求）
+- `src/app/about.rs` 嵌入仓库 `LICENSE` 全文与 `Cargo.toml` 版本号，新增 `tests/about.rs` 校验许可证内容
 - ROADMAP #7 长截图：`src/stitch/` 行哈希找相邻帧重叠并只追底行，吸顶元素只出现一次；`src/app/scroll_flow.rs` 编排滚动抓帧
 - 长截图复用 `RegionOverlay` 拖选区域，Windows 用 `windows-sys` 向选区中心窗口投递滚轮消息（不移动光标）；期间隐藏主窗口，完成后置前恢复并自动导出 PNG/剪贴板
 - 新增「长截图」按钮与 `tests/stitch.rs`、`tests/scroll.rs` 纯逻辑测试（理由：见 ADR-0008）
