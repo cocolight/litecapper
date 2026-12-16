@@ -1,2 +1,3 @@
 // 应用编排层：状态机与流程编排。位于 UI 与领域模块之间（ADR-0003）。
+pub mod annotate_flow;
 pub mod capture_flow;

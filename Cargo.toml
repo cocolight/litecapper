@@ -10,6 +10,9 @@ build = "build.rs"
 slint = "1.19"
 # PNG 编码（ROADMAP #4）：纯 Rust，仅启用 png feature，避免默认格式集的重量。
 image = { version = "0.25", default-features = false, features = ["png"] }
+# 标注渲染（ROADMAP #5，ADR-0005/0006）：CPU 光栅化与文字排版，跨平台纯 Rust。
+tiny-skia = "0.12"
+cosmic-text = "0.19"
 
 # 截图后端与剪贴板仅在 Windows 编译：ADR-0004 定 Linux 只保留编译与纯逻辑测试，
 # 且这些依赖的 Linux 链需额外系统库，不加重 Ubuntu CI 负担。

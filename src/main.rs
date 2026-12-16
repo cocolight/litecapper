@@ -7,6 +7,8 @@ use std::thread;
 
 use slint::ComponentHandle;
 
+use litecapper::annotate;
+use litecapper::app::annotate_flow::AnnotationSession;
 use litecapper::app::capture_flow::{self, RegionAction};
 use litecapper::capture::Frame;
 use litecapper::export::{ExportReport, LatestFrame};
@@ -20,10 +22,15 @@ use litecapper::capture::XcapBackend;
 fn main() {
     let app = MainWindow::new().expect("创建窗口失败");
     let overlay = RegionOverlay::new().expect("创建选区遮罩失败");
+    let editor = AnnotationEditor::new().expect("创建标注窗口失败");
     let epoch = Arc::new(capture_flow::Epoch::default());
     let latest = LatestFrame::default();
     // 区域截图的冻结底图：抓整屏后存入，拖选确认时从这里裁剪，不覆盖 LatestFrame。
     let frozen: Arc<Mutex<Option<Frame>>> = Arc::new(Mutex::new(None));
+    // 标注会话与预览渲染代次：预览渲染在工作线程执行，过期结果丢弃。
+    let annotation_session: Arc<Mutex<Option<AnnotationSession>>> = Arc::new(Mutex::new(None));
+    let annotation_epoch = Arc::new(capture_flow::Epoch::default());
+    let editor_export_epoch = Arc::new(capture_flow::Epoch::default());
 
     // ---- 全屏截图（ROADMAP #2）----
     {
@@ -102,13 +109,7 @@ fn main() {
                                 app.set_status("截图数据不完整，无法进入区域截图".into());
                                 return;
                             }
-                            let buffer =
-                                slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
-                                    &frame.rgba,
-                                    frame.width,
-                                    frame.height,
-                                );
-                            overlay.set_frozen(slint::Image::from_rgba8(buffer));
+                            overlay.set_frozen(frame_to_image(&frame));
                             match frozen_thread.lock() {
                                 Ok(mut slot) => *slot = Some(frame),
                                 Err(_) => {
@@ -215,6 +216,295 @@ fn main() {
         });
     }
 
+    // ---- 标注（ROADMAP #5）：独立标注窗口，预览与导出共用 annotate::render ----
+    {
+        let weak_app = app.as_weak();
+        let weak_editor = editor.as_weak();
+        let latest_ui = latest.clone();
+        let session_ui = Arc::clone(&annotation_session);
+        app.on_annotate(move || {
+            let (Some(app), Some(editor)) = (weak_app.upgrade(), weak_editor.upgrade()) else {
+                return;
+            };
+            let frame = match latest_ui.get() {
+                Ok(frame) => frame,
+                Err(err) => {
+                    app.set_status(format!("{err}").into());
+                    return;
+                }
+            };
+            let session = AnnotationSession::open(frame);
+            let base_preview = session.base().clone();
+            match session_ui.lock() {
+                Ok(mut slot) => *slot = Some(session),
+                Err(_) => {
+                    app.set_status("截图状态异常，请重试".into());
+                    return;
+                }
+            }
+            editor.set_preview(frame_to_image(&base_preview));
+            editor.set_active_tool(0);
+            editor.set_can_undo(false);
+            editor.set_can_redo(false);
+            editor.set_has_text_anchor(false);
+            editor.set_text_input("".into());
+            editor.set_status("标注：选择工具后在画布上拖动或点击".into());
+            editor.show().expect("显示标注窗口失败");
+            app.set_status("标注窗口已打开".into());
+        });
+    }
+
+    {
+        let weak_editor = editor.as_weak();
+        let session_ui = Arc::clone(&annotation_session);
+        editor.on_tool_changed(move |index| {
+            let Some(tool) = annotate::ToolKind::from_index(index) else {
+                return;
+            };
+            let mut guard = match session_ui.lock() {
+                Ok(guard) => guard,
+                Err(_) => return,
+            };
+            if let Some(session) = guard.as_mut() {
+                session.set_tool(tool);
+            }
+            if let Some(editor) = weak_editor.upgrade() {
+                editor.set_active_tool(index);
+                if tool != annotate::ToolKind::Text {
+                    editor.set_has_text_anchor(false);
+                }
+                editor.set_status(format!("当前工具：{}", tool.name()).into());
+            }
+        });
+    }
+
+    {
+        let weak_editor = editor.as_weak();
+        let session_ui = Arc::clone(&annotation_session);
+        let epoch_ui = Arc::clone(&annotation_epoch);
+        editor.on_drag_finished(move |x1, y1, x2, y2, view_w, view_h| {
+            let Some(editor) = weak_editor.upgrade() else {
+                return;
+            };
+            let scale = editor.window().scale_factor();
+            let view_size = (view_w, view_h);
+            let added = {
+                let Ok(mut guard) = session_ui.lock() else {
+                    return;
+                };
+                let Some(session) = guard.as_mut() else {
+                    return;
+                };
+                let image_size = session.base_size();
+                let Some(start) = annotate::view_to_image((x1, y1), view_size, scale, image_size)
+                else {
+                    editor.set_status("请在截图范围内开始拖动".into());
+                    return;
+                };
+                let end = annotate::view_to_image_clamped((x2, y2), view_size, scale, image_size)
+                    .unwrap_or(start);
+                if !session.add_drag(start, end) {
+                    editor.set_status("拖动范围太小，未添加标注".into());
+                    return;
+                }
+                editor.set_can_undo(session.can_undo());
+                editor.set_can_redo(session.can_redo());
+                true
+            };
+            if added {
+                editor.set_status("已添加标注".into());
+                request_preview(weak_editor.clone(), session_ui.clone(), epoch_ui.clone());
+            }
+        });
+    }
+
+    {
+        let weak_editor = editor.as_weak();
+        let session_ui = Arc::clone(&annotation_session);
+        editor.on_text_anchor_chosen(move |x, y, view_w, view_h| {
+            let Some(editor) = weak_editor.upgrade() else {
+                return;
+            };
+            let scale = editor.window().scale_factor();
+            let Ok(mut guard) = session_ui.lock() else {
+                return;
+            };
+            let Some(session) = guard.as_mut() else {
+                return;
+            };
+            let image_size = session.base_size();
+            match annotate::view_to_image((x, y), (view_w, view_h), scale, image_size) {
+                Some(point) => {
+                    session.set_text_anchor(Some(point));
+                    editor.set_status("已定位文字位置：在工具栏输入文字后点「添加文字」".into());
+                }
+                None => {
+                    session.set_text_anchor(None);
+                    editor.set_has_text_anchor(false);
+                    editor.set_status("请在截图范围内点击定位文字".into());
+                }
+            }
+        });
+    }
+
+    {
+        let weak_editor = editor.as_weak();
+        let session_ui = Arc::clone(&annotation_session);
+        let epoch_ui = Arc::clone(&annotation_epoch);
+        editor.on_text_submitted(move |text| {
+            let Some(editor) = weak_editor.upgrade() else {
+                return;
+            };
+            let content = text.to_string();
+            if content.trim().is_empty() {
+                editor.set_status("请输入文字内容".into());
+                return;
+            }
+            let added = {
+                let Ok(mut guard) = session_ui.lock() else {
+                    return;
+                };
+                let Some(session) = guard.as_mut() else {
+                    return;
+                };
+                if session.text_anchor().is_none() {
+                    editor.set_status("请先在画布上点击文字位置".into());
+                    return;
+                }
+                let added = session.add_text(&content);
+                editor.set_can_undo(session.can_undo());
+                editor.set_can_redo(session.can_redo());
+                added
+            };
+            if added {
+                editor.set_has_text_anchor(false);
+                editor.set_text_input("".into());
+                editor.set_status("已添加文字标注".into());
+                request_preview(weak_editor.clone(), session_ui.clone(), epoch_ui.clone());
+            } else {
+                editor.set_status("文字标注未添加".into());
+            }
+        });
+    }
+
+    {
+        let weak_editor = editor.as_weak();
+        let session_ui = Arc::clone(&annotation_session);
+        let epoch_ui = Arc::clone(&annotation_epoch);
+        editor.on_undo(move || {
+            let Some(editor) = weak_editor.upgrade() else {
+                return;
+            };
+            let changed = {
+                let Ok(mut guard) = session_ui.lock() else {
+                    return;
+                };
+                let Some(session) = guard.as_mut() else {
+                    return;
+                };
+                let changed = session.undo();
+                if changed {
+                    editor.set_can_undo(session.can_undo());
+                    editor.set_can_redo(session.can_redo());
+                }
+                changed
+            };
+            if changed {
+                editor.set_has_text_anchor(false);
+                editor.set_status("已撤销一步".into());
+                request_preview(weak_editor.clone(), session_ui.clone(), epoch_ui.clone());
+            }
+        });
+    }
+
+    {
+        let weak_editor = editor.as_weak();
+        let session_ui = Arc::clone(&annotation_session);
+        let epoch_ui = Arc::clone(&annotation_epoch);
+        editor.on_redo(move || {
+            let Some(editor) = weak_editor.upgrade() else {
+                return;
+            };
+            let changed = {
+                let Ok(mut guard) = session_ui.lock() else {
+                    return;
+                };
+                let Some(session) = guard.as_mut() else {
+                    return;
+                };
+                let changed = session.redo();
+                if changed {
+                    editor.set_can_undo(session.can_undo());
+                    editor.set_can_redo(session.can_redo());
+                }
+                changed
+            };
+            if changed {
+                editor.set_status("已重做一步".into());
+                request_preview(weak_editor.clone(), session_ui.clone(), epoch_ui.clone());
+            }
+        });
+    }
+
+    {
+        let weak_editor = editor.as_weak();
+        let session_ui = Arc::clone(&annotation_session);
+        let export_epoch = Arc::clone(&editor_export_epoch);
+        editor.on_export_image(move || {
+            let Some(editor) = weak_editor.upgrade() else {
+                return;
+            };
+            let snapshot = {
+                let Ok(guard) = session_ui.lock() else {
+                    return;
+                };
+                let Some(session) = guard.as_ref() else {
+                    return;
+                };
+                (session.base().clone(), session.annotations().to_vec())
+            };
+            editor.set_status("导出中…".into());
+            let request = export_epoch.begin();
+            let weak_editor_thread = weak_editor.clone();
+            let epoch_thread = Arc::clone(&export_epoch);
+            thread::spawn(move || {
+                // 标注合成、PNG 编码与剪贴板写入都在工作线程执行。
+                let message = match annotate::render(&snapshot.0, &snapshot.1) {
+                    Ok(frame) => format_status(litecapper::export::export_both(frame)),
+                    Err(err) => format!("{err}"),
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if !epoch_thread.is_current(request) {
+                        return;
+                    }
+                    if let Some(editor) = weak_editor_thread.upgrade() {
+                        editor.set_status(message.into());
+                    }
+                });
+            });
+        });
+    }
+
+    {
+        let weak_editor = editor.as_weak();
+        let weak_app = app.as_weak();
+        let session_ui = Arc::clone(&annotation_session);
+        let epoch_ui = Arc::clone(&annotation_epoch);
+        editor.on_close_requested(move || {
+            epoch_ui.begin();
+            if let Some(editor) = weak_editor.upgrade() {
+                editor.hide().expect("隐藏标注窗口失败");
+                editor.set_preview(slint::Image::default());
+            }
+            if let Ok(mut guard) = session_ui.lock() {
+                *guard = None;
+            }
+            if let Some(app) = weak_app.upgrade() {
+                app.set_status("标注窗口已关闭".into());
+            }
+        });
+    }
+
     // ---- 导出（ROADMAP #4）：把最近一帧写 PNG 并复制到剪贴板 ----
     {
         let weak = app.as_weak();
@@ -254,6 +544,50 @@ fn main() {
     }
 
     app.run().expect("运行 GUI 失败");
+}
+
+/// 把帧转成 Slint 图像（拷贝一份像素给 UI 线程）。
+fn frame_to_image(frame: &Frame) -> slint::Image {
+    let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+        &frame.rgba,
+        frame.width,
+        frame.height,
+    );
+    slint::Image::from_rgba8(buffer)
+}
+
+/// 在工作线程按当前会话重渲染预览；过期结果由 epoch 丢弃。
+fn request_preview(
+    weak_editor: slint::Weak<AnnotationEditor>,
+    session: Arc<Mutex<Option<AnnotationSession>>>,
+    epoch: Arc<capture_flow::Epoch>,
+) {
+    let snapshot = {
+        let Ok(guard) = session.lock() else {
+            return;
+        };
+        let Some(session) = guard.as_ref() else {
+            return;
+        };
+        (session.base().clone(), session.annotations().to_vec())
+    };
+    let request = epoch.begin();
+    let epoch_thread = Arc::clone(&epoch);
+    thread::spawn(move || {
+        let result = annotate::render(&snapshot.0, &snapshot.1);
+        let _ = slint::invoke_from_event_loop(move || {
+            if !epoch_thread.is_current(request) {
+                return;
+            }
+            let Some(editor) = weak_editor.upgrade() else {
+                return;
+            };
+            match result {
+                Ok(frame) => editor.set_preview(frame_to_image(&frame)),
+                Err(err) => editor.set_status(format!("{err}").into()),
+            }
+        });
+    });
 }
 
 /// 把导出汇总拼成一行 status；部分失败保留两个目标各自的文案。

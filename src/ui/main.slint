@@ -1,15 +1,16 @@
-import { Button } from "std-widgets.slint";
+import { Button, LineEdit } from "std-widgets.slint";
 
 export component MainWindow inherits Window {
     title: "Litecapper";
     // 显式尺寸：不写时 Slint 按布局最小尺寸建窗，Windows 高 DPI 下会小到裁切内容。
     width: 360px;
-    height: 260px;
+    height: 300px;
 
     in-out property <string> status: "就绪";
     // UI 只负责发出「要截图」的请求，截图逻辑在 Rust 侧（见 src/main.rs）。
     callback capture();
     callback capture-region();
+    callback annotate();
     callback export-image();
 
     VerticalLayout {
@@ -33,8 +34,191 @@ export component MainWindow inherits Window {
             clicked => { root.capture-region(); }
         }
         Button {
+            text: "标注";
+            clicked => { root.annotate(); }
+        }
+        Button {
             text: "导出";
             clicked => { root.export-image(); }
+        }
+    }
+}
+
+// 标注编辑窗口：工具栏 + 预览画布。画布用 image-fit: contain 显示合成帧，
+// 逻辑坐标到物理像素的换算在 Rust 侧 annotate::geometry 完成。
+export component AnnotationEditor inherits Window {
+    title: "Litecapper 标注";
+    width: 960px;
+    height: 680px;
+    background: #1e1e1e;
+
+    in property <image> preview;
+    in-out property <string> status: "标注：选择工具后在画布上拖动或点击";
+    in-out property <int> active-tool: 0;
+    in-out property <bool> can-undo: false;
+    in-out property <bool> can-redo: false;
+    in-out property <string> text-input: "";
+    in-out property <bool> has-text-anchor: false;
+    in-out property <length> anchor-x: 0px;
+    in-out property <length> anchor-y: 0px;
+    in-out property <bool> dragging: false;
+    in-out property <length> drag-start-x: 0px;
+    in-out property <length> drag-start-y: 0px;
+    in-out property <length> drag-end-x: 0px;
+    in-out property <length> drag-end-y: 0px;
+
+    callback tool-changed(int);
+    callback drag-finished(length, length, length, length, length, length);
+    callback text-anchor-chosen(length, length, length, length);
+    callback text-submitted(string);
+    callback undo();
+    callback redo();
+    callback export-image();
+    callback close-requested();
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            spacing: 6px;
+            Button {
+                text: "矩形";
+                clicked => { root.active-tool = 0; root.tool-changed(0); }
+            }
+            Button {
+                text: "箭头";
+                clicked => { root.active-tool = 1; root.tool-changed(1); }
+            }
+            Button {
+                text: "文字";
+                clicked => { root.active-tool = 2; root.tool-changed(2); }
+            }
+            Button {
+                text: "撤销";
+                enabled: root.can-undo;
+                clicked => { root.undo(); }
+            }
+            Button {
+                text: "重做";
+                enabled: root.can-redo;
+                clicked => { root.redo(); }
+            }
+            Button {
+                text: "导出";
+                clicked => { root.export-image(); }
+            }
+            Button {
+                text: "关闭";
+                clicked => { root.close-requested(); }
+            }
+        }
+
+        HorizontalLayout {
+            visible: root.active-tool == 2;
+            spacing: 6px;
+            LineEdit {
+                text <=> root.text-input;
+                placeholder-text: "输入文字后点「添加文字」";
+            }
+            Button {
+                text: "添加文字";
+                clicked => { root.text-submitted(root.text-input); }
+            }
+        }
+
+        Text {
+            text: root.status;
+            color: #dddddd;
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+            background: #111111;
+
+            Image {
+                source: root.preview;
+                width: parent.width;
+                height: parent.height;
+                image-fit: contain;
+            }
+
+            // 拖动时的橡皮筋预览（文字工具不画）。
+            Rectangle {
+                x: min(root.drag-start-x, root.drag-end-x);
+                y: min(root.drag-start-y, root.drag-end-y);
+                width: abs(root.drag-end-x - root.drag-start-x);
+                height: abs(root.drag-end-y - root.drag-start-y);
+                visible: root.dragging && root.active-tool == 0;
+                border-width: 2px;
+                border-color: #ff3b30;
+                background: transparent;
+            }
+            Path {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: parent.width / 1px;
+                viewbox-height: parent.height / 1px;
+                fit: ImageFit.fill;
+                visible: root.dragging && root.active-tool == 1;
+                stroke: #ff3b30;
+                stroke-width: 2px;
+                MoveTo { x: root.drag-start-x / 1px; y: root.drag-start-y / 1px; }
+                LineTo { x: root.drag-end-x / 1px; y: root.drag-end-y / 1px; }
+            }
+
+            // 文字锚点标记：细竖线，类似文字插入光标。
+            Rectangle {
+                x: root.anchor-x;
+                y: root.anchor-y;
+                width: 2px;
+                height: 24px;
+                visible: root.has-text-anchor;
+                background: #ff3b30;
+            }
+
+            canvas := TouchArea {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                        if (root.active-tool == 2) {
+                            root.has-text-anchor = true;
+                            root.anchor-x = self.mouse-x;
+                            root.anchor-y = self.mouse-y;
+                            root.text-anchor-chosen(self.mouse-x, self.mouse-y, self.width, self.height);
+                        } else {
+                            root.dragging = true;
+                            root.drag-start-x = self.mouse-x;
+                            root.drag-start-y = self.mouse-y;
+                            root.drag-end-x = self.mouse-x;
+                            root.drag-end-y = self.mouse-y;
+                        }
+                    } else if (event.kind == PointerEventKind.move && root.dragging) {
+                        root.drag-end-x = self.mouse-x;
+                        root.drag-end-y = self.mouse-y;
+                    } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.dragging) {
+                        root.dragging = false;
+                        root.drag-end-x = self.mouse-x;
+                        root.drag-end-y = self.mouse-y;
+                        root.drag-finished(
+                            root.drag-start-x,
+                            root.drag-start-y,
+                            self.mouse-x,
+                            self.mouse-y,
+                            self.width,
+                            self.height,
+                        );
+                    }
+                }
+            }
         }
     }
 }
