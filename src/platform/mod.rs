@@ -20,6 +20,10 @@ pub use input::WheelTarget;
 
 #[cfg(windows)]
 pub use input::bring_window_to_front;
+#[cfg(windows)]
+pub use input::is_window_visible;
+#[cfg(windows)]
+pub use input::set_window_cloaked;
 
 #[cfg(not(windows))]
 mod input_unsupported;
@@ -30,6 +34,10 @@ pub use input_unsupported::WheelTarget;
 
 #[cfg(not(windows))]
 pub use input_unsupported::bring_window_to_front;
+#[cfg(not(windows))]
+pub use input_unsupported::is_window_visible;
+#[cfg(not(windows))]
+pub use input_unsupported::set_window_cloaked;
 
 use std::fmt;
 

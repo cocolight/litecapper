@@ -2,6 +2,7 @@
 // 不移动系统光标，避免长截图期间抢夺鼠标。
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows_sys::Win32::Graphics::Dwm as dwm;
 use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
 use super::PlatformError;
@@ -62,33 +63,49 @@ impl WheelTarget {
     }
 }
 
-/// 把指定顶层窗口抬到最前并激活（临时置顶后恢复，避免长期置顶）。
+/// 把指定顶层窗口抬到最前并激活，避免反复切换置顶状态造成窗口抖动。
 pub fn bring_window_to_front(hwnd: isize) {
     let hwnd = hwnd as HWND;
     if hwnd.is_null() {
         return;
     }
     unsafe {
-        wm::ShowWindow(hwnd, wm::SW_RESTORE);
         wm::SetWindowPos(
             hwnd,
-            wm::HWND_TOPMOST,
+            wm::HWND_TOP,
             0,
             0,
             0,
             0,
-            wm::SWP_NOMOVE | wm::SWP_NOSIZE | wm::SWP_SHOWWINDOW,
+            wm::SWP_NOMOVE | wm::SWP_NOSIZE | wm::SWP_NOACTIVATE,
         );
-        wm::SetWindowPos(
-            hwnd,
-            wm::HWND_NOTOPMOST,
-            0,
-            0,
-            0,
-            0,
-            wm::SWP_NOMOVE | wm::SWP_NOSIZE | wm::SWP_SHOWWINDOW,
-        );
-        let _ = wm::BringWindowToTop(hwnd);
         let _ = wm::SetForegroundWindow(hwnd);
     }
+}
+
+/// 用 DWM cloak 遮蔽/解除遮蔽顶层窗口：遮蔽期间窗口照常渲染，但桌面合成器不显示它。
+pub fn set_window_cloaked(hwnd: isize, cloaked: bool) -> bool {
+    let hwnd = hwnd as HWND;
+    if hwnd.is_null() {
+        return false;
+    }
+    let value: i32 = i32::from(cloaked);
+    let result = unsafe {
+        dwm::DwmSetWindowAttribute(
+            hwnd,
+            dwm::DWMWA_CLOAK as u32,
+            (&value as *const i32).cast(),
+            std::mem::size_of::<i32>() as u32,
+        )
+    };
+    result >= 0
+}
+
+/// 窗口是否已映射到桌面（ShowWindow 之后为真）。
+pub fn is_window_visible(hwnd: isize) -> bool {
+    let hwnd = hwnd as HWND;
+    if hwnd.is_null() {
+        return false;
+    }
+    unsafe { wm::IsWindowVisible(hwnd) != 0 }
 }
