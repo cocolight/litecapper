@@ -525,11 +525,11 @@ fn main() {
     });
 
     match platform_result {
-        Ok(platform) => {
+        Ok(_platform) => {
             // 托盘常驻：主窗口关闭后事件循环继续运行，直到托盘「退出」。
+            // 句柄在事件循环结束后随作用域释放。
             app.show().expect("显示主窗口失败");
             let _ = slint::run_event_loop_until_quit();
-            drop(platform);
         }
         Err(err) => {
             app.set_status(format!("{err}").into());
