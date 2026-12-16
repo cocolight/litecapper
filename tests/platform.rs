@@ -39,4 +39,6 @@ fn platform_error_messages_are_user_facing() {
     assert!(unsupported.contains("Windows"));
     let init = PlatformError::InitFailed("快捷键被占用".to_string()).to_string();
     assert!(init.contains("快捷键被占用"));
+    let scroll = PlatformError::ScrollFailed("光标不可用".to_string()).to_string();
+    assert!(scroll.contains("光标不可用"));
 }

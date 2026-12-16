@@ -7,7 +7,8 @@ license = "PolyForm-Noncommercial-1.0.0"
 build = "build.rs"
 
 [dependencies]
-slint = "1.19"
+# 启用 raw-window-handle-06 以在 Windows 上取得主窗口 HWND 并置前。
+slint = { version = "1.19", features = ["raw-window-handle-06"] }
 # PNG 编码（ROADMAP #4）：纯 Rust，仅启用 png feature，避免默认格式集的重量。
 image = { version = "0.25", default-features = false, features = ["png"] }
 # 标注渲染（ROADMAP #5，ADR-0005/0006）：CPU 光栅化与文字排版，跨平台纯 Rust。
@@ -21,6 +22,9 @@ xcap = "0.10.1"
 arboard = "3.7"
 global-hotkey = "0.11"
 tray-icon = "0.28"
+# 长截图自动滚动：向选区中心窗口投递滚轮消息，以及取主窗口 HWND 置前显示（ROADMAP #7）。
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+raw-window-handle = "0.6"
 
 [build-dependencies]
 slint-build = "1.19"

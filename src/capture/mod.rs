@@ -96,6 +96,7 @@ pub trait CaptureBackend {
     fn capture_primary(&self) -> Result<Frame, CaptureError>;
 
     /// 抓主屏中一段矩形选区；region 为主屏局部坐标的物理像素（ADR-0004 §2/§5）。
+    /// 长截图对同一 region 重复调用本方法抓帧（ROADMAP #7），不另加接口。
     fn capture_region(&self, region: &crate::region::Region) -> Result<Frame, CaptureError>;
 }
 

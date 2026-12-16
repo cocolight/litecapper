@@ -23,6 +23,8 @@
 | cosmic-text | 0.19（`Cargo.toml` 声明） | MIT OR Apache-2.0 | 文字标注的系统字体发现、排版与字形光栅化（`src/annotate/text.rs`） | 是（静态链接进二进制） | ADR-0006；含 harfrust、fontdb、swash 等传递依赖 |
 | global-hotkey | 0.11（`Cargo.toml` 声明） | Apache-2.0 OR MIT | Windows 全局快捷键注册与事件（`src/platform/windows.rs`） | 是（Windows 构建静态链接进二进制） | 仅在 `cfg(windows)` 依赖；非 Windows 用返回"不支持"的 stub（ADR-0007） |
 | tray-icon | 0.28（`Cargo.toml` 声明） | MIT OR Apache-2.0 | Windows 托盘图标与右键菜单（`src/platform/windows.rs`） | 是（Windows 构建静态链接进二进制） | 仅在 `cfg(windows)` 依赖；图标由代码生成，无二进制资源（ADR-0007） |
+| windows-sys | 0.61（`Cargo.toml` 声明，仅启用 `Win32_Foundation`、`Win32_UI_WindowsAndMessaging` feature） | MIT OR Apache-2.0 | 长截图滚轮投递（`WindowFromPoint`/`PostMessageW`）与主窗口置前（`src/platform/input.rs`） | 是（Windows 构建静态链接进二进制） | 仅在 `cfg(windows)` 依赖；已作为其他 crate 的传递依赖存在（ADR-0008） |
+| raw-window-handle | 0.6（`Cargo.toml` 声明） | MIT OR Apache-2.0 | 取 Slint 主窗口 HWND 以在长截图结束后置前显示（`src/main.rs`） | 是（Windows 构建静态链接进二进制） | 仅在 `cfg(windows)` 依赖；已作为 slint/winit 传递依赖存在（ADR-0008） |
 
 说明：
 

@@ -5,7 +5,7 @@
 
 ## 1. 目录结构
 
-- `src/` — 源码（入口与业务逻辑）；按领域模块组织：`app/`（状态机与流程编排）、`capture/`、`region/`、`annotate/`、`export/`、`platform/`。`src/lib.rs` 暴露模块供测试使用，`src/main.rs` 只做入口与回调接线；已建 `app/`（编排）与 `capture/`、`region/`（领域模块），其余随 ROADMAP 逐项建立
+- `src/` — 源码（入口与业务逻辑）；按领域模块组织：`app/`（状态机与流程编排）、`capture/`、`region/`、`annotate/`、`export/`、`platform/`、`stitch/`。`src/lib.rs` 暴露模块供测试使用，`src/main.rs` 只做入口与回调接线；各领域模块已随 ROADMAP 建立
 - `src/ui/` — Slint 界面定义（`*.slint`），`build.rs` 在构建期调用 `slint-build` 生成 Rust 绑定（`slint::include_modules!()`）
 - `tests/` — 测试
 - `docs/` — 使用者文档（安装、使用、教程），入口 `docs/README.md`
@@ -31,6 +31,7 @@
 | 文字标注 | `cosmic-text` 0.19，系统字体发现 + 排版 + 字形光栅化 | 已引入（ROADMAP #5） | ADR-0006 |
 | 剪贴板 | `arboard`（仅 `cfg(windows)`），非 Windows 用 stub | 已引入（ROADMAP #4） | ADR-0004 |
 | 全局快捷键 / 托盘 | `global-hotkey` 0.11 + `tray-icon` 0.28（仅 `cfg(windows)`），非 Windows 用 stub | 已引入（ROADMAP #6） | ADR-0007 |
+| 长截图拼接 | `src/stitch/` 行哈希匹配重叠 + 只追底行，Windows 用 `windows-sys` 向选区中心窗口投递滚轮消息 | 已引入（ROADMAP #7） | ADR-0008 |
 | 错误处理 | `thiserror`（候选），模块内类型化错误 | 实现错误处理时选定 | 未决策 |
 
 ## 2. 分层与依赖方向
@@ -77,9 +78,10 @@
 |---|---|---|---|---|
 | 入口与界面接线 | main | `src/main/`（当前为单文件 `src/main.rs`）与 `src/ui/main.slint` | 创建 `MainWindow`、用 `as_weak` 注册回调、经 `status` 属性回报结果 | 每个功能都另起一个 `Window` 或自己建一套回调接线 |
 | 库入口 | lib | `src/lib.rs` | 暴露领域模块供二进制与集成测试使用，`main.rs` 只做入口与接线 | 把业务逻辑写进 `main.rs` 导致测试无法引用 |
-| 应用编排 | app | `src/app/`（`capture_flow.rs` / `annotate_flow.rs`） | 抓屏与标注会话编排：epoch 编号 + 结果绑定，纯逻辑可单测 | 在 UI 回调里直接抓屏或改标注模型；跳过 epoch 让过期结果覆盖最新状态 |
+| 应用编排 | app | `src/app/`（`capture_flow.rs` / `annotate_flow.rs` / `scroll_flow.rs`） | 抓屏、标注与长截图会话编排：epoch 编号 + 结果绑定，纯逻辑可单测 | 在 UI 回调里直接抓屏或改标注模型；跳过 epoch 让过期结果覆盖最新状态 |
 | 标注 | annotate | `src/annotate/`（`Annotation`/`AnnotationModel` + `render` + `tools` + `geometry` + `text`） | 独立数据模型、撤销/重做在模型层、预览与导出共用 `render()`、画布坐标换算纯函数 | 在 Slint 里维护标注模型或自行绘制导出图；把逻辑/物理换算写进回调 |
-| 平台能力 | platform | `src/platform/`（`PlatformEvent` + Windows 实现 + 非 Windows stub） | 平台分支收在 `#[cfg]` 子模块、事件回调不依赖 Slint、纯映射放跨平台函数 | 在 `main.rs` 直接调平台 crate；把平台分支散落到领域模块 |
+| 平台能力 | platform | `src/platform/`（`PlatformEvent` + Windows 实现 + 非 Windows stub + `ScrollInput`） | 平台分支收在 `#[cfg]` 子模块、事件回调不依赖 Slint、纯映射放跨平台函数 | 在 `main.rs` 直接调平台 crate；把平台分支散落到领域模块 |
+| 长截图拼接 | stitch | `src/stitch/`（`Stitcher` + `find_scroll_offset` + `stitch_frames`） | 行哈希找相邻帧重叠、只追底行去重、错误类型化、纯函数可测 | 在 UI 线程做全帧比较或拼接；把重叠判定写进回调 |
 | 抓屏后端接入 | capture | `src/capture/`（`CaptureBackend` trait + `Frame` + `XcapBackend`） | trait 定义后端接缝、平台实现收在 `#[cfg]` 子模块、`Frame` 统一 RGBA8 物理像素 | 在业务代码里直接调 `xcap`；把平台分支散落到领域模块 |
 | 选区与坐标换算 | region | `src/region/geometry.rs`（`Selection` / `Region`） | 纯函数做反向拖动归一化、DPI 换算、越界裁剪、零面积拒绝；UI 只传逻辑像素 | 在 Slint 或回调里临时算逻辑/物理换算；把拖选归一化散落到 main.rs |
 | 导出 | export | `src/export/`（`ExportTarget` trait + `PngTarget`/`ClipboardTarget` + `naming`） | 目标实现 trait、编码与剪贴板写入在工作线程、命名路径放纯函数 | 在 UI 线程编码 PNG；把保存路径写死在 main.rs |
