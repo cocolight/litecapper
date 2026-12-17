@@ -110,6 +110,8 @@ CI 会红 —— 这是刻意的，占位空转会制造「绿的空壳」，比
 
 模板生成的项目只带一个工作流：`.github/workflows/build.yml`，其 `test` job 目前是占位（打印一条错误并退出）。**第一步是把它改成真实命令**，否则 CI 每次都是红的。
 
+当前工作流先由 `changes` job 判断改动范围：仅当 `src/`、`tests/`、`Cargo.toml`、`Cargo.lock`、`build.rs` 有改动或推送 `v*` tag 时，才安装工具链并执行完整测试与 `test-windows`；纯文档 / 配置改动只跑 `./scripts/check-fast.sh` 结构门禁，`test-windows` 跳过。`test` 等 job 名称保持不变。
+
 首次推送到 GitHub 后，需要在仓库设置里补齐三步：
 
 1. **启用 Actions**：Settings → Actions → General → Allow all actions and reusable workflows。
