@@ -3,7 +3,7 @@
 
 use crate::region::Region;
 
-use super::{CaptureBackend, CaptureError, Frame};
+use super::{CaptureBackend, CaptureError, Frame, WindowInfo};
 
 /// 当前平台不支持截图时的后端实现。
 #[derive(Clone, Copy, Debug, Default)]
@@ -16,6 +16,12 @@ impl CaptureBackend for UnsupportedBackend {
 
     fn capture_region(&self, _region: &Region) -> Result<Frame, CaptureError> {
         Err(unsupported_error())
+    }
+
+    fn list_windows(&self) -> Result<Vec<WindowInfo>, CaptureError> {
+        Err(CaptureError::CaptureFailed(
+            "当前平台未实现窗口枚举（首版仅支持 Windows）".to_string(),
+        ))
     }
 }
 

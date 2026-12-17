@@ -31,6 +31,10 @@ impl CaptureBackend for FixedFrameBackend {
             scale_factor: 1.0,
         })
     }
+
+    fn list_windows(&self) -> Result<Vec<litecapper::capture::WindowInfo>, CaptureError> {
+        Ok(Vec::new())
+    }
 }
 
 /// 恒定失败的假后端，用来断言错误是否被原样透传。
@@ -42,6 +46,10 @@ impl CaptureBackend for FailingBackend {
     }
 
     fn capture_region(&self, _region: &Region) -> Result<Frame, CaptureError> {
+        Err(CaptureError::NoPrimaryMonitor)
+    }
+
+    fn list_windows(&self) -> Result<Vec<litecapper::capture::WindowInfo>, CaptureError> {
         Err(CaptureError::NoPrimaryMonitor)
     }
 }

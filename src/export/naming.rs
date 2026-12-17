@@ -29,17 +29,58 @@ pub fn png_file_name(epoch_secs: u64, sequence: u32) -> String {
     }
 }
 
-/// 导出根目录：Windows 用 `%USERPROFILE%/Pictures/litecapper`，类 Unix 用 `$HOME/Pictures/litecapper`。
+/// 导出根目录：系统「图片」目录下的 `litecapper`。
+///
+/// Windows 优先经 Known Folder 解析，能跟随 OneDrive 等重定向；解析失败回退
+/// `%USERPROFILE%/Pictures/litecapper`。类 Unix 用 `$HOME/Pictures/litecapper`。
 /// 环境变量缺失时回退到当前目录下的 `Pictures/litecapper`。
 pub fn export_dir() -> PathBuf {
-    let base = if cfg!(windows) {
-        std::env::var_os("USERPROFILE")
-    } else {
-        std::env::var_os("HOME")
-    };
-    match base {
-        Some(path) => PathBuf::from(path).join("Pictures").join("litecapper"),
-        None => PathBuf::from("Pictures").join("litecapper"),
+    export_dir_from(pictures_dir())
+}
+
+/// 由「图片」基础目录拼出导出目录；`None` 时回退当前目录下的 `Pictures/litecapper`。
+/// 拆成纯函数便于单测。
+pub fn export_dir_from(pictures_dir: Option<PathBuf>) -> PathBuf {
+    pictures_dir
+        .unwrap_or_else(|| PathBuf::from("Pictures"))
+        .join("litecapper")
+}
+
+#[cfg(windows)]
+fn pictures_dir() -> Option<PathBuf> {
+    known_pictures_dir().or_else(|| {
+        std::env::var_os("USERPROFILE").map(|path| PathBuf::from(path).join("Pictures"))
+    })
+}
+
+#[cfg(not(windows))]
+fn pictures_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|path| PathBuf::from(path).join("Pictures"))
+}
+
+#[cfg(windows)]
+fn known_pictures_dir() -> Option<PathBuf> {
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_Pictures, SHGetKnownFolderPath};
+
+    // SAFETY: SHGetKnownFolderPath 成功时返回以 NUL 结尾的 CoTaskMem 分配缓冲，
+    // 读取后立即释放；失败时不解引用指针。
+    unsafe {
+        let mut raw: *mut u16 = std::ptr::null_mut();
+        let hr = SHGetKnownFolderPath(&FOLDERID_Pictures, 0, std::ptr::null_mut(), &mut raw);
+        if hr < 0 || raw.is_null() {
+            return None;
+        }
+        let mut len = 0usize;
+        while *raw.add(len) != 0 {
+            len += 1;
+        }
+        let wide = std::slice::from_raw_parts(raw, len);
+        let path = PathBuf::from(std::ffi::OsString::from_wide(wide));
+        CoTaskMemFree(raw as *const c_void);
+        Some(path)
     }
 }
 

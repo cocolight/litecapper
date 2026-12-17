@@ -78,6 +78,10 @@ impl CaptureBackend for ScriptedBackend {
             .pop_front()
             .unwrap_or_else(|| Err(CaptureError::CaptureFailed("脚本帧已用完".to_string())))
     }
+
+    fn list_windows(&self) -> Result<Vec<litecapper::capture::WindowInfo>, CaptureError> {
+        unreachable!("长截图不枚举窗口")
+    }
 }
 
 struct RecordingScroller {

@@ -14,7 +14,10 @@
 
 | 模块 | 状态 | 代码位置 | 规格文件 | 基线版本 |
 |---|---|---|---|---|
-| （示例模块） | baseline | `src/foo/` | `foo.md` | `v1.0.0` |
+| `region` | baseline | `src/region/` | [`region.md`](region.md) | `9a7c781` |
+| `capture` | baseline | `src/capture/` | [`capture.md`](capture.md) | `9a7c781` |
+| `export` | baseline | `src/export/` | [`export.md`](export.md) | `9a7c781` |
+| `stitch` | baseline | `src/stitch/` | [`stitch.md`](stitch.md) | `9a7c781` |
 
 状态取值：`draft` / `baseline`。已废弃模块的规格移到 `archive/`，在本表备注里写明。
 

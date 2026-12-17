@@ -4,12 +4,13 @@ export component MainWindow inherits Window {
     title: "Litecapper";
     // 显式尺寸：不写时 Slint 按布局最小尺寸建窗，Windows 高 DPI 下会小到裁切内容。
     width: 360px;
-    height: 340px;
+    height: 400px;
 
     in-out property <string> status: "就绪";
     // UI 只负责发出「要截图」的请求，截图逻辑在 Rust 侧（见 src/main.rs）。
     callback capture();
     callback capture-region();
+    callback capture-window();
     callback long-capture();
     callback annotate();
     callback export-image();
@@ -47,6 +48,10 @@ export component MainWindow inherits Window {
         Button {
             text: "区域截图";
             clicked => { root.capture-region(); }
+        }
+        Button {
+            text: "窗口截图";
+            clicked => { root.capture-window(); }
         }
         Button {
             text: "长截图";
@@ -394,6 +399,8 @@ export component RegionOverlay inherits Window {
 
     callback region-selected(length, length, length, length);
     callback region-cancelled();
+    callback pointer-moved(length, length);
+    callback window-clicked(length, length);
 
     // 进入区域截图时抓取的整屏冻结帧，由 Rust 侧在显示前设置。
     in property <image> frozen;
@@ -402,6 +409,15 @@ export component RegionOverlay inherits Window {
     in-out property <length> sel-y;
     in-out property <length> sel-w;
     in-out property <length> sel-h;
+    // 窗口选择模式：悬停高亮最上层候选窗口，点击确认；与拖选模式互斥。
+    in-out property <bool> window-mode: false;
+    in-out property <string> hint: "";
+    in-out property <bool> has-highlight: false;
+    in-out property <length> highlight-x;
+    in-out property <length> highlight-y;
+    in-out property <length> highlight-w;
+    in-out property <length> highlight-h;
+    in-out property <string> highlight-title: "";
 
     forward-focus: key-handler;
     key-handler := FocusScope {
@@ -415,7 +431,15 @@ export component RegionOverlay inherits Window {
 
         TouchArea {
             pointer-event(event) => {
-                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                if (root.window-mode) {
+                    if (event.kind == PointerEventKind.move) {
+                        root.pointer-moved(self.mouse-x, self.mouse-y);
+                    } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                        root.pointer-moved(self.mouse-x, self.mouse-y);
+                    } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                        root.window-clicked(self.mouse-x, self.mouse-y);
+                    }
+                } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
                     root.sel-x = self.mouse-x;
                     root.sel-y = self.mouse-y;
                     root.sel-w = 0px;
@@ -456,9 +480,37 @@ export component RegionOverlay inherits Window {
         y: root.sel-y;
         width: root.sel-w;
         height: root.sel-h;
-        visible: root.sel-w > 0px && root.sel-h > 0px;
+        visible: !root.window-mode && root.sel-w > 0px && root.sel-h > 0px;
         border-width: 2px;
         border-color: #4da6ff;
         background: transparent;
+    }
+
+    // 窗口选择模式：高亮当前悬停的最上层窗口。
+    Rectangle {
+        x: root.highlight-x;
+        y: root.highlight-y;
+        width: root.highlight-w;
+        height: root.highlight-h;
+        visible: root.window-mode && root.has-highlight;
+        border-width: 2px;
+        border-color: #4da6ff;
+        background: rgba(77, 166, 255, 0.15);
+    }
+
+    // 窗口选择提示与当前窗口标题。
+    Text {
+        x: 0px;
+        y: 16px;
+        width: root.width;
+        height: 48px;
+        visible: root.window-mode;
+        text: root.has-highlight && root.highlight-title != ""
+            ? root.hint + "：" + root.highlight-title
+            : root.hint;
+        color: #ffffff;
+        font-size: 16px;
+        horizontal-alignment: center;
+        wrap: word-wrap;
     }
 }

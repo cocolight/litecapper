@@ -4,3 +4,5 @@
 pub mod geometry;
 
 pub use geometry::{Region, RegionError, Selection};
+
+pub use geometry::logical_to_physical;
