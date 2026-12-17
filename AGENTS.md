@@ -35,6 +35,7 @@ litecapper — 用 Rust + Slint 写的轻量截图工具（桌面端）。
 | 把外部能力（skill / MCP / 重工具链）接进来而不入库 | `.agents/local-tooling.md` |
 | 加或改 AI skill | `.agents/skills/README.md` |
 | 确认当前任务与验收标准 | `ROADMAP.md` |
+| 查已归档的历史功能条目 | `.agents/ROADMAP-archive.md`（按需创建） |
 | 安装、运行、给使用者的说明 | `README.md`、`docs` 目录 |
 
 > 事实以源码为准：用 `read` 看结构、`grep` 查事实，文档只给坐标。

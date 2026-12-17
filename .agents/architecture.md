@@ -5,14 +5,21 @@
 
 ## 1. 目录结构
 
-- `src/` — 源码（入口与业务逻辑）；按领域模块组织：`app/`（状态机与流程编排）、`capture/`、`region/`、`annotate/`、`export/`、`platform/`、`stitch/`。`src/lib.rs` 暴露模块供测试使用，`src/main.rs` 只做入口与回调接线；各领域模块已随 ROADMAP 建立
-- `src/ui/` — Slint 界面定义（`*.slint`），`build.rs` 在构建期调用 `slint-build` 生成 Rust 绑定（`slint::include_modules!()`）
-- `tests/` — 测试
-- `docs/` — 使用者文档（安装、使用、教程），入口 `docs/README.md`
-- `.agents/` — 工程协作文档：流程 / 规格 / 架构 / 配置 / 完成定义 / 发版 / ADR / 扩展点 / skill
-- `.agents/specs/` — 模块规格（应然契约），一份模块一份文件
-- `logs/` — 探索日志（`vibe` 阶段的迭代记录），`logs/archive/` 放归档
-- `scripts/` — 辅助脚本（含 `check-all.sh` 与 `check-fast.sh`）
+| 路径 | 用途 |
+|---|---|
+| `src/` | 源码（入口与业务逻辑）；按领域模块组织：`app/`（状态机与流程编排）、`capture/`、`region/`、`annotate/`、`export/`、`platform/`、`stitch/`。`src/lib.rs` 暴露模块供测试使用，`src/main.rs` 只做入口与回调接线 |
+| `src/ui/` | Slint 界面定义（`*.slint`），`build.rs` 在构建期调用 `slint-build` 生成 Rust 绑定（`slint::include_modules!()`） |
+| `tests/` | 测试 |
+| `docs/` | **只放使用者文档**（安装、使用、教程），入口 `docs/README.md`；工程文档不进这里 |
+| `.agents/` | 工程协作文档：流程 / 规格 / 架构 / 配置 / 完成定义 / 发版 / ADR / 扩展点 / skill，AI 与人共读 |
+| `.agents/specs/` | 模块规格（应然契约），状态写在文件头部；没有文件的模块即 `vibe` |
+| `.agents/ROADMAP-archive.md` | 已归档的 ROADMAP 历史功能条目，按需创建；移动而非删除 |
+| `.agents/skills/` | 可复用的 AI skill，按需自建（契约见 `skills/README.md`） |
+| `logs/` | 探索日志（`vibe` 阶段逐轮记录）；`logs/archive/` 放归档，由脚本创建 |
+| `scripts/` | 辅助脚本：check-all / check-fast / check-ready / spec-draft / log-archive / context-budget |
+
+两个目录的边界只有一条判据：**不读它，AI 会做错事吗？** 会 → `.agents/`；不会 → `docs`。
+配置与钩子目录（`.githooks/`、`.github/workflows/`）见 [`configuration.md`](configuration.md) §3。
 
 技术栈：Rust（edition 2024）+ Slint（`Cargo.toml` 声明 `slint` / `slint-build` 版本）。
 `src/ui/` 只声明界面、属性与回调；界面不直接做业务运算，逻辑经回调落到 `src/` 的 Rust 代码。
@@ -39,7 +46,6 @@
 - 依赖方向单向：入口 → 业务逻辑 → 基础设施；底层不得反向依赖上层。
 - 纯逻辑与 I/O 分离，便于单元测试（参考示例中把纯函数抽出的做法）。
 - 搭建时把分层 / 依赖方向做成可检查的门禁（按技术栈选型实现，接入 CI），让违规在 PR 阶段暴露。
-- 可抄样板在模板仓库的 example 示例目录：分层合同与 CI 步骤齐备，按所用技术栈对照抄写。
 - 本项目已定：单进程、单 crate（[ADR-0003](adr/0003-single-process-layered-architecture.md)）。依赖方向 `ui → app → 领域模块（capture / region / annotate / export）→ platform`，领域模块不依赖 Slint 类型或窗口句柄。
 - 线程模型：主线程只跑 Slint 事件循环；抓屏、PNG 编码、拼接在工作线程执行，结果经通道送回后用 `slint::invoke_from_event_loop` 更新属性。异步回调携带 `epoch` 或请求编号，过期结果丢弃。
 - 抓屏后端只经 `CaptureBackend` trait 访问（[ADR-0004](adr/0004-capture-backend.md)），坐标对外一律物理像素，逻辑/物理换算集中在 `region/`；平台差异用 `#[cfg(...)]` 收在 `platform/` 与 `capture/`。
