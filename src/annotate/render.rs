@@ -8,9 +8,13 @@ use tiny_skia::{
 use crate::annotate::AnnotateError;
 use crate::capture::Frame;
 
+use super::effects;
 use super::model::{Annotation, Color, Point};
-use super::model::{DEFAULT_COLOR, DEFAULT_STROKE_WIDTH};
-use super::text::draw_text;
+use super::model::{
+    DEFAULT_BLUR_RADIUS, DEFAULT_COLOR, DEFAULT_MOSAIC_BLOCK, DEFAULT_STROKE_WIDTH,
+    NUMBER_FONT_SIZE, NUMBER_RADIUS,
+};
+use super::text::{draw_text, draw_text_centered};
 
 /// 把标注叠加到底图上，输出同尺寸、同元数据的合成帧。
 pub fn render(base: &Frame, annotations: &[Annotation]) -> Result<Frame, AnnotateError> {
@@ -37,6 +41,19 @@ pub fn render(base: &Frame, annotations: &[Annotation]) -> Result<Frame, Annotat
                 content,
                 font_size,
             } => draw_text(&mut pixmap, *x, *y, content, *font_size, DEFAULT_COLOR)?,
+            Annotation::Mosaic {
+                x,
+                y,
+                width,
+                height,
+            } => effects::apply_mosaic(&mut pixmap, *x, *y, *width, *height, DEFAULT_MOSAIC_BLOCK),
+            Annotation::Blur {
+                x,
+                y,
+                width,
+                height,
+            } => effects::apply_blur(&mut pixmap, *x, *y, *width, *height, DEFAULT_BLUR_RADIUS),
+            Annotation::Number { x, y, number } => draw_number(&mut pixmap, *x, *y, *number)?,
         }
     }
 
@@ -46,16 +63,20 @@ pub fn render(base: &Frame, annotations: &[Annotation]) -> Result<Frame, Annotat
 fn pixmap_from_frame(frame: &Frame) -> Result<Pixmap, AnnotateError> {
     let size = IntSize::from_wh(frame.width, frame.height)
         .ok_or_else(|| AnnotateError::RenderFailed("底图尺寸无效".to_string()))?;
-    // tiny-skia 使用预乘 alpha；截图底图通常 alpha=255，仍需按规则转换。
+    // tiny-skia 使用预乘 alpha；截图底图通常 alpha=255，整像素直通拷贝即可。
     let mut data = Vec::with_capacity(frame.rgba.len());
     for pixel in frame.rgba.as_chunks::<4>().0 {
-        let a = u32::from(pixel[3]);
-        data.extend_from_slice(&[
-            (u32::from(pixel[0]) * a / 255) as u8,
-            (u32::from(pixel[1]) * a / 255) as u8,
-            (u32::from(pixel[2]) * a / 255) as u8,
-            pixel[3],
-        ]);
+        if pixel[3] == 255 {
+            data.extend_from_slice(pixel);
+        } else {
+            let a = u32::from(pixel[3]);
+            data.extend_from_slice(&[
+                (u32::from(pixel[0]) * a / 255) as u8,
+                (u32::from(pixel[1]) * a / 255) as u8,
+                (u32::from(pixel[2]) * a / 255) as u8,
+                pixel[3],
+            ]);
+        }
     }
     Pixmap::from_vec(data, size)
         .ok_or_else(|| AnnotateError::RenderFailed("创建画布失败".to_string()))
@@ -64,19 +85,26 @@ fn pixmap_from_frame(frame: &Frame) -> Result<Pixmap, AnnotateError> {
 fn frame_from_pixmap(base: &Frame, pixmap: &Pixmap) -> Result<Frame, AnnotateError> {
     let mut rgba = Vec::with_capacity(base.rgba.len());
     for pixel in pixmap.data().as_chunks::<4>().0 {
-        let a = u32::from(pixel[3]);
-        let unpremultiply = |channel: u8| -> u8 {
-            (u32::from(channel) * 255)
-                .checked_div(a)
-                .unwrap_or(0)
-                .min(255) as u8
-        };
-        rgba.extend_from_slice(&[
-            unpremultiply(pixel[0]),
-            unpremultiply(pixel[1]),
-            unpremultiply(pixel[2]),
-            pixel[3],
-        ]);
+        let alpha = pixel[3];
+        if alpha == 255 {
+            rgba.extend_from_slice(pixel);
+        } else if alpha == 0 {
+            rgba.extend_from_slice(&[0, 0, 0, 0]);
+        } else {
+            let a = u32::from(alpha);
+            let unpremultiply = |channel: u8| -> u8 {
+                (u32::from(channel) * 255)
+                    .checked_div(a)
+                    .unwrap_or(0)
+                    .min(255) as u8
+            };
+            rgba.extend_from_slice(&[
+                unpremultiply(pixel[0]),
+                unpremultiply(pixel[1]),
+                unpremultiply(pixel[2]),
+                alpha,
+            ]);
+        }
     }
     Ok(Frame {
         width: base.width,
@@ -114,17 +142,54 @@ fn stroke_style(width: f32) -> Stroke {
 }
 
 fn draw_rect(pixmap: &mut Pixmap, x: f32, y: f32, width: f32, height: f32, color: Color) {
-    let Some(rect) = Rect::from_xywh(x, y, width, height) else {
+    // 拖动预览的橡皮筋边框画在矩形内侧；把描边中心线向内收半个描边宽，
+    // 让渲染外沿与拖动范围一致，避免松开鼠标后矩形看起来变大。
+    let stroke = DEFAULT_STROKE_WIDTH;
+    let inner_width = width - stroke;
+    let inner_height = height - stroke;
+    let (rx, ry, rw, rh) = if inner_width > 0.0 && inner_height > 0.0 {
+        (
+            x + stroke / 2.0,
+            y + stroke / 2.0,
+            inner_width,
+            inner_height,
+        )
+    } else {
+        (x, y, width, height)
+    };
+    let Some(rect) = Rect::from_xywh(rx, ry, rw, rh) else {
         return;
     };
     let path = PathBuilder::from_rect(rect);
     pixmap.stroke_path(
         &path,
         &stroke_paint(color),
-        &stroke_style(DEFAULT_STROKE_WIDTH),
+        &stroke_style(stroke),
         Transform::identity(),
         None,
     );
+}
+
+fn draw_number(pixmap: &mut Pixmap, x: f32, y: f32, number: u32) -> Result<(), AnnotateError> {
+    let mut circle = PathBuilder::new();
+    circle.push_circle(x, y, NUMBER_RADIUS);
+    if let Some(path) = circle.finish() {
+        pixmap.fill_path(
+            &path,
+            &fill_paint(DEFAULT_COLOR),
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+    draw_text_centered(
+        pixmap,
+        x,
+        y,
+        &number.to_string(),
+        NUMBER_FONT_SIZE,
+        Color::rgb(255, 255, 255),
+    )
 }
 
 fn draw_arrow(pixmap: &mut Pixmap, from: Point, to: Point, color: Color) {

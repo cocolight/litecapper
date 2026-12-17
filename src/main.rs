@@ -47,6 +47,9 @@ impl ScrollDriver for PlatformScrollDriver {
 }
 
 fn main() {
+    // 后台预热字体系统，避免首次文字/序号标注等待系统字体发现。
+    thread::spawn(annotate::warm_up_font_system);
+
     let app = MainWindow::new().expect("创建窗口失败");
     let editor = AnnotationEditor::new().expect("创建标注窗口失败");
     let about_window = AboutWindow::new().expect("创建关于窗口失败");
@@ -192,6 +195,7 @@ fn main() {
             editor.set_active_tool(0);
             editor.set_can_undo(false);
             editor.set_can_redo(false);
+            clear_editor_selection(&editor);
             editor.set_has_text_anchor(false);
             editor.set_text_input("".into());
             editor.set_preview_pending(false);
@@ -219,6 +223,7 @@ fn main() {
             if let Some(editor) = weak_editor.upgrade() {
                 editor.set_active_tool(index);
                 editor.set_preview_pending(false);
+                clear_editor_selection(&editor);
                 if tool != annotate::ToolKind::Text {
                     editor.set_has_text_anchor(false);
                 }
@@ -265,6 +270,7 @@ fn main() {
                 true
             };
             if added {
+                clear_editor_selection(&editor);
                 editor.set_status("已添加标注".into());
                 request_preview(weak_editor.clone(), session_ui.clone(), epoch_ui.clone());
             }
@@ -332,6 +338,7 @@ fn main() {
             if added {
                 editor.set_has_text_anchor(false);
                 editor.set_text_input("".into());
+                clear_editor_selection(&editor);
                 editor.set_status("已添加文字标注".into());
                 request_preview(weak_editor.clone(), session_ui.clone(), epoch_ui.clone());
             } else {
@@ -363,6 +370,7 @@ fn main() {
                 changed
             };
             if changed {
+                clear_editor_selection(&editor);
                 editor.set_has_text_anchor(false);
                 editor.set_status("已撤销一步".into());
                 request_preview(weak_editor.clone(), session_ui.clone(), epoch_ui.clone());
@@ -393,7 +401,122 @@ fn main() {
                 changed
             };
             if changed {
+                clear_editor_selection(&editor);
                 editor.set_status("已重做一步".into());
+                request_preview(weak_editor.clone(), session_ui.clone(), epoch_ui.clone());
+            }
+        });
+    }
+
+    // ---- 序号标注（ROADMAP #10）：点击画布放置，编号自动递增 ----
+    {
+        let weak_editor = editor.as_weak();
+        let session_ui = Arc::clone(&annotation_session);
+        let epoch_ui = Arc::clone(&annotation_epoch);
+        editor.on_number_chosen(move |x, y, view_w, view_h| {
+            let Some(editor) = weak_editor.upgrade() else {
+                return;
+            };
+            let scale = editor.window().scale_factor();
+            let added = {
+                let Ok(mut guard) = session_ui.lock() else {
+                    editor.set_status("标注状态异常，请重试".into());
+                    return;
+                };
+                let Some(session) = guard.as_mut() else {
+                    return;
+                };
+                let image_size = session.base_size();
+                let Some(point) =
+                    annotate::view_to_image((x, y), (view_w, view_h), scale, image_size)
+                else {
+                    editor.set_status("请在截图范围内点击".into());
+                    return;
+                };
+                let added = session.add_number(point);
+                editor.set_can_undo(session.can_undo());
+                editor.set_can_redo(session.can_redo());
+                added
+            };
+            if added {
+                clear_editor_selection(&editor);
+                editor.set_status("已添加序号标注".into());
+                request_preview(weak_editor.clone(), session_ui.clone(), epoch_ui.clone());
+            }
+        });
+    }
+
+    // ---- 选择与删除单个标注（ROADMAP #10）----
+    {
+        let weak_editor = editor.as_weak();
+        let session_ui = Arc::clone(&annotation_session);
+        editor.on_select_chosen(move |x, y, view_w, view_h| {
+            let Some(editor) = weak_editor.upgrade() else {
+                return;
+            };
+            let scale = editor.window().scale_factor();
+            let bounds = {
+                let Ok(mut guard) = session_ui.lock() else {
+                    editor.set_status("标注状态异常，请重试".into());
+                    return;
+                };
+                let Some(session) = guard.as_mut() else {
+                    return;
+                };
+                let image_size = session.base_size();
+                match annotate::view_to_image((x, y), (view_w, view_h), scale, image_size) {
+                    Some(point) => session
+                        .select_at(point)
+                        .and_then(|_| session.selected_bounds()),
+                    None => {
+                        session.clear_selection();
+                        None
+                    }
+                }
+            };
+            match bounds {
+                Some((bx, by, bw, bh)) => {
+                    editor.set_has_selection(true);
+                    editor.set_selection_x(bx);
+                    editor.set_selection_y(by);
+                    editor.set_selection_w(bw);
+                    editor.set_selection_h(bh);
+                    editor.set_status("已选中标注，点「删除选中」移除".into());
+                }
+                None => {
+                    clear_editor_selection(&editor);
+                    editor.set_status("未选中标注".into());
+                }
+            }
+        });
+    }
+
+    {
+        let weak_editor = editor.as_weak();
+        let session_ui = Arc::clone(&annotation_session);
+        let epoch_ui = Arc::clone(&annotation_epoch);
+        editor.on_delete_selected(move || {
+            let Some(editor) = weak_editor.upgrade() else {
+                return;
+            };
+            let changed = {
+                let Ok(mut guard) = session_ui.lock() else {
+                    editor.set_status("标注状态异常，请重试".into());
+                    return;
+                };
+                let Some(session) = guard.as_mut() else {
+                    return;
+                };
+                let changed = session.delete_selected();
+                if changed {
+                    editor.set_can_undo(session.can_undo());
+                    editor.set_can_redo(session.can_redo());
+                }
+                changed
+            };
+            if changed {
+                clear_editor_selection(&editor);
+                editor.set_status("已删除选中标注".into());
                 request_preview(weak_editor.clone(), session_ui.clone(), epoch_ui.clone());
             }
         });
@@ -449,6 +572,7 @@ fn main() {
                 editor.hide().expect("隐藏标注窗口失败");
                 editor.set_preview(slint::Image::default());
                 editor.set_preview_pending(false);
+                clear_editor_selection(&editor);
             }
             if let Ok(mut guard) = session_ui.lock() {
                 *guard = None;
@@ -1118,6 +1242,15 @@ fn request_preview(
             editor.set_preview_pending(false);
         });
     });
+}
+
+/// 清空标注窗口的选中高亮显示（选中态由 AnnotationSession 维护）。
+fn clear_editor_selection(editor: &AnnotationEditor) {
+    editor.set_has_selection(false);
+    editor.set_selection_x(0.0);
+    editor.set_selection_y(0.0);
+    editor.set_selection_w(0.0);
+    editor.set_selection_h(0.0);
 }
 
 /// 把导出汇总拼成一行 status；部分失败保留两个目标各自的文案。

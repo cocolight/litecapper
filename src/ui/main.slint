@@ -139,6 +139,11 @@ export component AnnotationEditor inherits Window {
     in-out property <int> active-tool: 0;
     in-out property <bool> can-undo: false;
     in-out property <bool> can-redo: false;
+    in-out property <bool> has-selection: false;
+    in-out property <float> selection-x: 0;
+    in-out property <float> selection-y: 0;
+    in-out property <float> selection-w: 0;
+    in-out property <float> selection-h: 0;
     in-out property <string> text-input: "";
     in-out property <bool> has-text-anchor: false;
     in-out property <length> anchor-x: 0px;
@@ -155,6 +160,9 @@ export component AnnotationEditor inherits Window {
     callback drag-finished(length, length, length, length, length, length);
     callback text-anchor-chosen(length, length, length, length);
     callback text-submitted(string);
+    callback number-chosen(length, length, length, length);
+    callback select-chosen(length, length, length, length);
+    callback delete-selected();
     callback undo();
     callback redo();
     callback export-image();
@@ -176,6 +184,15 @@ export component AnnotationEditor inherits Window {
     // 底图物理像素描边宽度换算为屏幕逻辑像素，使橡皮筋预览粗细与最终合成一致。
     pure function preview-stroke-width() -> length {
         (root.annotation-stroke-width * root.image-to-view-scale()) * 1px
+    }
+
+    // image-fit: contain 时图像在画布内的逻辑留边偏移，供选中高亮定位。
+    pure function view-offset-x() -> length {
+        (canvas.width - root.image-physical-width * root.image-to-view-scale() * 1px) / 2
+    }
+
+    pure function view-offset-y() -> length {
+        (canvas.height - root.image-physical-height * root.image-to-view-scale() * 1px) / 2
     }
 
     pure function arrow-length() -> float {
@@ -245,6 +262,31 @@ export component AnnotationEditor inherits Window {
                 clicked => { root.active-tool = 2; root.tool-changed(2); }
             }
             Button {
+                text: "马赛克";
+                clicked => { root.active-tool = 3; root.tool-changed(3); }
+            }
+            Button {
+                text: "模糊";
+                clicked => { root.active-tool = 4; root.tool-changed(4); }
+            }
+            Button {
+                text: "序号";
+                clicked => { root.active-tool = 5; root.tool-changed(5); }
+            }
+            Button {
+                text: "选择";
+                clicked => { root.active-tool = 6; root.tool-changed(6); }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 6px;
+            Button {
+                text: "删除选中";
+                enabled: root.has-selection;
+                clicked => { root.delete-selected(); }
+            }
+            Button {
                 text: "撤销";
                 enabled: root.can-undo;
                 clicked => { root.undo(); }
@@ -294,13 +336,13 @@ export component AnnotationEditor inherits Window {
                 image-fit: contain;
             }
 
-            // 拖动时的橡皮筋预览（文字工具不画）。
+            // 拖动时的橡皮筋预览（文字、序号、选择工具不画）。
             Rectangle {
                 x: min(root.drag-start-x, root.drag-end-x);
                 y: min(root.drag-start-y, root.drag-end-y);
                 width: abs(root.drag-end-x - root.drag-start-x);
                 height: abs(root.drag-end-y - root.drag-start-y);
-                visible: (root.dragging || root.preview-pending) && root.active-tool == 0;
+                visible: (root.dragging || root.preview-pending) && (root.active-tool == 0 || root.active-tool == 3 || root.active-tool == 4);
                 border-width: root.preview-stroke-width();
                 border-color: #ff3b30;
                 background: transparent;
@@ -349,6 +391,18 @@ export component AnnotationEditor inherits Window {
                 background: #ff3b30;
             }
 
+            // 选中高亮：仅在预览层显示，不进入导出图。
+            Rectangle {
+                x: root.view-offset-x() + root.selection-x * root.image-to-view-scale() * 1px;
+                y: root.view-offset-y() + root.selection-y * root.image-to-view-scale() * 1px;
+                width: root.selection-w * root.image-to-view-scale() * 1px;
+                height: root.selection-h * root.image-to-view-scale() * 1px;
+                visible: root.has-selection;
+                border-width: 2px;
+                border-color: #4da6ff;
+                background: rgba(77, 166, 255, 0.12);
+            }
+
             canvas := TouchArea {
                 x: 0;
                 y: 0;
@@ -356,7 +410,11 @@ export component AnnotationEditor inherits Window {
                 height: parent.height;
                 pointer-event(event) => {
                     if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
-                        if (root.active-tool == 2) {
+                        if (root.active-tool == 6) {
+                            root.select-chosen(self.mouse-x, self.mouse-y, self.width, self.height);
+                        } else if (root.active-tool == 5) {
+                            root.number-chosen(self.mouse-x, self.mouse-y, self.width, self.height);
+                        } else if (root.active-tool == 2) {
                             root.has-text-anchor = true;
                             root.anchor-x = self.mouse-x;
                             root.anchor-y = self.mouse-y;

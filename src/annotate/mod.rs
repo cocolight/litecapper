@@ -1,6 +1,7 @@
 // 标注：独立数据模型、工具注册表与 CPU 光栅化渲染（ADR-0005/0006）。
 // 不依赖 Slint 类型，预览与导出共用 render()。
 
+pub mod effects;
 pub mod geometry;
 pub mod model;
 pub mod render;
@@ -9,8 +10,12 @@ pub mod tools;
 
 pub use geometry::{clamp_point, normalize_drag, view_to_image, view_to_image_clamped};
 pub use model::{Annotation, AnnotationModel, Color, Point};
-pub use model::{DEFAULT_FONT_SIZE, DEFAULT_STROKE_WIDTH};
+pub use model::{
+    DEFAULT_BLUR_RADIUS, DEFAULT_FONT_SIZE, DEFAULT_MOSAIC_BLOCK, DEFAULT_STROKE_WIDTH,
+    NUMBER_FONT_SIZE, NUMBER_RADIUS,
+};
 pub use render::render;
+pub use text::warm_up_font_system;
 pub use tools::ToolKind;
 
 use std::fmt;

@@ -29,3 +29,7 @@ raw-window-handle = "0.6"
 
 [build-dependencies]
 slint-build = "1.19"
+
+# 默认 `cargo run` 使用 dev 配置；标注整帧像素处理、模糊与 PNG 编码在未优化下明显卡顿。
+[profile.dev]
+opt-level = 2

@@ -16,6 +16,11 @@ fn font_system() -> &'static Mutex<FontSystem> {
     FONT_SYSTEM.get_or_init(|| Mutex::new(FontSystem::new()))
 }
 
+/// 预热进程级字体系统；首次文字或序号标注会触发系统字体发现，可在启动时后台调用。
+pub fn warm_up_font_system() {
+    let _ = font_system();
+}
+
 /// 把一段文字画到 `pixmap` 上，`(x, y)` 为文字左上角物理像素坐标。
 pub fn draw_text(
     pixmap: &mut Pixmap,
@@ -41,12 +46,74 @@ pub fn draw_text(
     let attrs = Attrs::new().family(Family::SansSerif).color(text_color);
     buffer.set_text(content, &attrs, Shaping::Advanced, None);
 
-    let origin_x = x.round() as i32;
-    let origin_y = y.round() as i32;
+    draw_buffer(
+        &mut font_system,
+        &mut buffer,
+        pixmap,
+        x.round() as i32,
+        y.round() as i32,
+        color,
+    )
+}
+
+/// 把一段文字以 `(center_x, center_y)` 为中心画到 `pixmap` 上（序号徽章数字居中用）。
+pub fn draw_text_centered(
+    pixmap: &mut Pixmap,
+    center_x: f32,
+    center_y: f32,
+    content: &str,
+    font_size: f32,
+    color: Color,
+) -> Result<(), AnnotateError> {
+    if content.trim().is_empty() {
+        return Ok(());
+    }
+    if !font_size.is_finite() || font_size <= 0.0 {
+        return Err(AnnotateError::TextFailed("字号无效".to_string()));
+    }
+
+    let mut font_system = font_system()
+        .lock()
+        .map_err(|_| AnnotateError::TextFailed("字体系统状态异常".to_string()))?;
+    let line_height = font_size * 1.25;
+    let metrics = Metrics::new(font_size, line_height);
+    let mut buffer = Buffer::new(&mut font_system, metrics);
+    let text_color = TextColor::rgba(color.r, color.g, color.b, color.a);
+    let attrs = Attrs::new().family(Family::SansSerif).color(text_color);
+    buffer.set_text(content, &attrs, Shaping::Advanced, None);
+
+    let line_width = buffer
+        .borrow_with(&mut font_system)
+        .layout_runs()
+        .next()
+        .map(|run| run.line_w)
+        .unwrap_or(0.0);
+    let origin_x = (center_x - line_width / 2.0).round() as i32;
+    let origin_y = (center_y - line_height / 2.0).round() as i32;
+    draw_buffer(
+        &mut font_system,
+        &mut buffer,
+        pixmap,
+        origin_x,
+        origin_y,
+        color,
+    )
+}
+
+/// 按给定原点把已排版的 buffer 字形混合到 pixmap 上。
+fn draw_buffer(
+    font_system: &mut FontSystem,
+    buffer: &mut Buffer,
+    pixmap: &mut Pixmap,
+    origin_x: i32,
+    origin_y: i32,
+    color: Color,
+) -> Result<(), AnnotateError> {
+    let text_color = TextColor::rgba(color.r, color.g, color.b, color.a);
     let mut cache = SwashCache::new();
     let mut drawn = false;
     buffer.draw(
-        &mut font_system,
+        font_system,
         &mut cache,
         text_color,
         |gx, gy, w, h, pixel_color| {

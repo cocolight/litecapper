@@ -1,0 +1,170 @@
+// 马赛克与模糊：在预乘 RGBA 位图上就地处理矩形区域，框外像素保持不变。
+
+use tiny_skia::Pixmap;
+
+/// 对矩形区域做马赛克：按 `block` 边长分块，每块填充块内像素均值。
+pub fn apply_mosaic(pixmap: &mut Pixmap, x: f32, y: f32, width: f32, height: f32, block: u32) {
+    let Some((left, top, right, bottom)) = clip_region(pixmap, x, y, width, height) else {
+        return;
+    };
+    let block = block.max(1) as usize;
+    let width_px = pixmap.width() as usize;
+    let data = pixmap.data_mut();
+
+    let mut by = top as usize;
+    while by < bottom as usize {
+        let cell_bottom = (by + block).min(bottom as usize);
+        let mut bx = left as usize;
+        while bx < right as usize {
+            let cell_right = (bx + block).min(right as usize);
+            let count = ((cell_right - bx) * (cell_bottom - by)) as u32;
+            let mut sums = [0u32; 4];
+            for py in by..cell_bottom {
+                for px in bx..cell_right {
+                    let index = (py * width_px + px) * 4;
+                    for (channel, sum) in sums.iter_mut().enumerate() {
+                        *sum += u32::from(data[index + channel]);
+                    }
+                }
+            }
+            let averaged = [
+                ((sums[0] + count / 2) / count) as u8,
+                ((sums[1] + count / 2) / count) as u8,
+                ((sums[2] + count / 2) / count) as u8,
+                ((sums[3] + count / 2) / count) as u8,
+            ];
+            for py in by..cell_bottom {
+                for px in bx..cell_right {
+                    let index = (py * width_px + px) * 4;
+                    data[index..index + 4].copy_from_slice(&averaged);
+                }
+            }
+            bx = cell_right;
+        }
+        by = cell_bottom;
+    }
+}
+
+/// 对矩形区域做盒式模糊：水平与垂直两趟滑动窗口，窗口在区域边界内裁剪。
+// 复杂度 O(区域面积)，不随半径增长。
+pub fn apply_blur(pixmap: &mut Pixmap, x: f32, y: f32, width: f32, height: f32, radius: u32) {
+    let Some((left, top, right, bottom)) = clip_region(pixmap, x, y, width, height) else {
+        return;
+    };
+    let radius = radius as usize;
+    let left = left as usize;
+    let top = top as usize;
+    let right = right as usize;
+    let bottom = bottom as usize;
+    let region_w = right - left;
+    let region_h = bottom - top;
+    let width_px = pixmap.width() as usize;
+    let data = pixmap.data_mut();
+    let mut temp = vec![0u8; region_w * region_h * 4];
+
+    // 水平方向：从 data 读、写入 temp。
+    for row in 0..region_h {
+        let py = top + row;
+        let first_hi = (left + radius).min(right - 1);
+        let mut sums = [0u32; 4];
+        for px in left..=first_hi {
+            let index = (py * width_px + px) * 4;
+            for (channel, sum) in sums.iter_mut().enumerate() {
+                *sum += u32::from(data[index + channel]);
+            }
+        }
+        for col in 0..region_w {
+            let px = left + col;
+            let win_lo = px.saturating_sub(radius).max(left);
+            let win_hi = (px + radius).min(right - 1);
+            let count = (win_hi - win_lo + 1) as u32;
+            let temp_index = (row * region_w + col) * 4;
+            for (channel, sum) in sums.iter().enumerate() {
+                temp[temp_index + channel] = ((sum + count / 2) / count) as u8;
+            }
+            if col + 1 < region_w {
+                let next_px = px + 1;
+                let next_lo = next_px.saturating_sub(radius).max(left);
+                let next_hi = (next_px + radius).min(right - 1);
+                if next_hi > win_hi {
+                    let index = (py * width_px + next_hi) * 4;
+                    for (channel, sum) in sums.iter_mut().enumerate() {
+                        *sum += u32::from(data[index + channel]);
+                    }
+                }
+                if next_lo > win_lo {
+                    let index = (py * width_px + win_lo) * 4;
+                    for (channel, sum) in sums.iter_mut().enumerate() {
+                        *sum -= u32::from(data[index + channel]);
+                    }
+                }
+            }
+        }
+    }
+
+    // 垂直方向：从 temp 读、写回 data 的区域。
+    for col in 0..region_w {
+        let px = left + col;
+        let first_hi = (top + radius).min(bottom - 1);
+        let mut sums = [0u32; 4];
+        for py in top..=first_hi {
+            let temp_index = ((py - top) * region_w + col) * 4;
+            for (channel, sum) in sums.iter_mut().enumerate() {
+                *sum += u32::from(temp[temp_index + channel]);
+            }
+        }
+        for row in 0..region_h {
+            let py = top + row;
+            let win_lo = py.saturating_sub(radius).max(top);
+            let win_hi = (py + radius).min(bottom - 1);
+            let count = (win_hi - win_lo + 1) as u32;
+            let data_index = (py * width_px + px) * 4;
+            for (channel, sum) in sums.iter().enumerate() {
+                data[data_index + channel] = ((sum + count / 2) / count) as u8;
+            }
+            if row + 1 < region_h {
+                let next_py = py + 1;
+                let next_lo = next_py.saturating_sub(radius).max(top);
+                let next_hi = (next_py + radius).min(bottom - 1);
+                if next_hi > win_hi {
+                    let temp_index = ((next_hi - top) * region_w + col) * 4;
+                    for (channel, sum) in sums.iter_mut().enumerate() {
+                        *sum += u32::from(temp[temp_index + channel]);
+                    }
+                }
+                if next_lo > win_lo {
+                    let temp_index = ((win_lo - top) * region_w + col) * 4;
+                    for (channel, sum) in sums.iter_mut().enumerate() {
+                        *sum -= u32::from(temp[temp_index + channel]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 把标注矩形裁剪到位图像素范围，返回 (left, top, right, bottom)，右/下为开区间。
+fn clip_region(
+    pixmap: &Pixmap,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+) -> Option<(u32, u32, u32, u32)> {
+    if !x.is_finite() || !y.is_finite() || !width.is_finite() || !height.is_finite() {
+        return None;
+    }
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let max_w = pixmap.width() as f32;
+    let max_h = pixmap.height() as f32;
+    let left = x.floor().clamp(0.0, max_w) as u32;
+    let top = y.floor().clamp(0.0, max_h) as u32;
+    let right = (x + width).ceil().clamp(0.0, max_w) as u32;
+    let bottom = (y + height).ceil().clamp(0.0, max_h) as u32;
+    if right <= left || bottom <= top {
+        return None;
+    }
+    Some((left, top, right, bottom))
+}
