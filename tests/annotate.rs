@@ -126,6 +126,24 @@ fn render_rect_changes_pixels_on_border_only() {
 }
 
 #[test]
+fn render_rect_outer_edge_matches_drag_bounds() {
+    let base = solid_frame(80, 60, [255, 255, 255, 255]);
+    let rect = Annotation::rect_from_drag(Point { x: 10.0, y: 10.0 }, Point { x: 40.0, y: 30.0 })
+        .expect("有效拖动应产生矩形");
+    let rendered = annotate::render(&base, &[rect]).expect("矩形渲染应成功");
+
+    // 描边外沿贴合拖动范围 [10, 40) × [10, 30)，紧邻框外的像素不变。
+    assert_ne!(pixel(&rendered, 10, 20), pixel(&base, 10, 20));
+    assert_eq!(pixel(&rendered, 9, 20), pixel(&base, 9, 20));
+    assert_ne!(pixel(&rendered, 39, 20), pixel(&base, 39, 20));
+    assert_eq!(pixel(&rendered, 40, 20), pixel(&base, 40, 20));
+    assert_ne!(pixel(&rendered, 25, 10), pixel(&base, 25, 10));
+    assert_eq!(pixel(&rendered, 25, 9), pixel(&base, 25, 9));
+    assert_ne!(pixel(&rendered, 25, 29), pixel(&base, 25, 29));
+    assert_eq!(pixel(&rendered, 25, 30), pixel(&base, 25, 30));
+}
+
+#[test]
 fn render_arrow_changes_pixels_near_shaft_and_head() {
     let base = solid_frame(80, 80, [255, 255, 255, 255]);
     let arrow = Annotation::arrow_from_drag(Point { x: 10.0, y: 10.0 }, Point { x: 70.0, y: 70.0 })
@@ -242,4 +260,309 @@ fn view_mapping_handles_letterbox_and_dpi() {
         annotate::view_to_image_clamped((400.0, 590.0), (800.0, 600.0), 1.5, (2000, 1000))
             .expect("裁剪映射应成功");
     assert!((clamped.y - 1000.0).abs() < 0.5);
+}
+
+fn pattern_frame(width: u32, height: u32) -> Frame {
+    let mut data = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let r = ((x * 13 + y * 7) % 256) as u8;
+            let g = ((x * 5 + y * 29 + 40) % 256) as u8;
+            let b = ((x * 17 + y * 3 + 80) % 256) as u8;
+            data.extend_from_slice(&[r, g, b, 255]);
+        }
+    }
+    Frame {
+        width,
+        height,
+        rgba: data,
+        origin_x: 0,
+        origin_y: 0,
+        scale_factor: 1.0,
+    }
+}
+
+fn changed_pixels_in_rect(
+    rendered: &Frame,
+    base: &Frame,
+    left: u32,
+    top: u32,
+    right: u32,
+    bottom: u32,
+) -> usize {
+    let mut changed = 0;
+    for y in top..bottom {
+        for x in left..right {
+            if pixel(rendered, x, y) != pixel(base, x, y) {
+                changed += 1;
+            }
+        }
+    }
+    changed
+}
+
+fn assert_pixels_outside_rect_unchanged(
+    rendered: &Frame,
+    base: &Frame,
+    left: u32,
+    top: u32,
+    right: u32,
+    bottom: u32,
+) {
+    for y in 0..base.height {
+        for x in 0..base.width {
+            if x >= left && x < right && y >= top && y < bottom {
+                continue;
+            }
+            assert_eq!(
+                pixel(rendered, x, y),
+                pixel(base, x, y),
+                "框外像素 ({x}, {y}) 不应改变"
+            );
+        }
+    }
+}
+
+#[test]
+fn model_remove_at_removes_only_target_and_undo_restores_list() {
+    let mut model = AnnotationModel::new();
+    let rect =
+        Annotation::rect_from_drag(Point { x: 0.0, y: 0.0 }, Point { x: 10.0, y: 10.0 }).unwrap();
+    let arrow =
+        Annotation::arrow_from_drag(Point { x: 0.0, y: 0.0 }, Point { x: 20.0, y: 20.0 }).unwrap();
+    let text = Annotation::text_at(Point { x: 1.0, y: 1.0 }, "hi").unwrap();
+    model.add(rect.clone());
+    model.add(arrow.clone());
+    model.add(text);
+
+    // 先撤销一步制造可重做状态，验证删除会清空重做栈。
+    assert!(model.undo());
+    assert_eq!(model.annotations(), &[rect.clone(), arrow.clone()]);
+    assert!(model.can_redo());
+
+    assert!(!model.remove_at(9), "越界删除应返回 false");
+    assert_eq!(model.annotations(), &[rect.clone(), arrow.clone()]);
+
+    assert!(model.remove_at(1));
+    assert_eq!(model.annotations(), std::slice::from_ref(&rect));
+    assert!(!model.can_redo(), "删除后应清空重做栈");
+
+    // 撤销删除恢复到删除前的列表（不含已被撤销掉的文本）。
+    assert!(model.undo());
+    assert_eq!(model.annotations(), &[rect, arrow]);
+}
+
+#[test]
+fn render_mosaic_changes_pixels_inside_rect_only() {
+    let base = pattern_frame(64, 48);
+    let mosaic =
+        Annotation::mosaic_from_drag(Point { x: 12.0, y: 10.0 }, Point { x: 44.0, y: 34.0 })
+            .expect("有效拖动应产生马赛克");
+    let rendered = annotate::render(&base, &[mosaic]).expect("马赛克渲染应成功");
+
+    let changed = changed_pixels_in_rect(&rendered, &base, 12, 10, 44, 34);
+    assert!(changed > 50, "马赛克框内应有像素变化，实际 {changed}");
+    assert_pixels_outside_rect_unchanged(&rendered, &base, 12, 10, 44, 34);
+}
+
+#[test]
+fn render_blur_changes_pixels_inside_rect_only() {
+    let base = pattern_frame(64, 48);
+    let blur = Annotation::blur_from_drag(Point { x: 12.0, y: 10.0 }, Point { x: 44.0, y: 34.0 })
+        .expect("有效拖动应产生模糊");
+    let rendered = annotate::render(&base, &[blur]).expect("模糊渲染应成功");
+
+    let changed = changed_pixels_in_rect(&rendered, &base, 12, 10, 44, 34);
+    assert!(changed > 50, "模糊框内应有像素变化，实际 {changed}");
+    assert_pixels_outside_rect_unchanged(&rendered, &base, 12, 10, 44, 34);
+}
+
+#[test]
+fn render_effects_clip_at_image_edges() {
+    let base = pattern_frame(40, 30);
+    let mosaic = Annotation::Mosaic {
+        x: 30.0,
+        y: 20.0,
+        width: 30.0,
+        height: 30.0,
+    };
+    let rendered = annotate::render(&base, &[mosaic]).expect("越界马赛克应裁剪后渲染");
+    assert!(
+        changed_pixels_in_rect(&rendered, &base, 30, 20, 40, 30) > 0,
+        "贴边区域应有像素变化"
+    );
+    assert_pixels_outside_rect_unchanged(&rendered, &base, 30, 20, 40, 30);
+
+    let blur = Annotation::Blur {
+        x: -10.0,
+        y: -5.0,
+        width: 25.0,
+        height: 20.0,
+    };
+    let rendered = annotate::render(&base, &[blur]).expect("越界模糊应裁剪后渲染");
+    assert!(
+        changed_pixels_in_rect(&rendered, &base, 0, 0, 15, 15) > 0,
+        "裁入图像内的区域应有像素变化"
+    );
+    assert_pixels_outside_rect_unchanged(&rendered, &base, 0, 0, 15, 15);
+}
+
+#[test]
+fn number_annotations_auto_increment_and_export_visible_badges() {
+    let base = solid_frame(200, 120, [240, 240, 240, 255]);
+    let mut session = AnnotationSession::open(base.clone());
+    assert!(session.add_number(Point { x: 40.0, y: 40.0 }));
+    assert!(session.add_number(Point { x: 140.0, y: 80.0 }));
+
+    let numbers: Vec<u32> = session
+        .annotations()
+        .iter()
+        .filter_map(|annotation| match annotation {
+            Annotation::Number { number, .. } => Some(*number),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(numbers, vec![1, 2], "两条序号应依次为 1、2");
+
+    let composed = session.compose().expect("序号合成应成功");
+    let first = changed_pixels_in_rect(&composed, &base, 22, 22, 58, 58);
+    let second = changed_pixels_in_rect(&composed, &base, 122, 62, 158, 98);
+    assert!(first > 10, "第一条序号徽章区域应有像素变化，实际 {first}");
+    assert!(second > 10, "第二条序号徽章区域应有像素变化，实际 {second}");
+    assert_eq!(
+        pixel(&composed, 5, 5),
+        pixel(&base, 5, 5),
+        "序号远处像素不应改变"
+    );
+
+    // 数字 1 与 2 的徽章像素应不同，证明数字本身被绘制。
+    let one = annotate::render(
+        &base,
+        &[Annotation::number_at(Point { x: 40.0, y: 40.0 }, 1)],
+    )
+    .expect("数字 1 渲染应成功");
+    let two = annotate::render(
+        &base,
+        &[Annotation::number_at(Point { x: 40.0, y: 40.0 }, 2)],
+    )
+    .expect("数字 2 渲染应成功");
+    assert_ne!(one.rgba, two.rgba, "数字 1 与 2 的徽章像素应不同");
+
+    // 导出 PNG 往返：导出图两处徽章区域与底图不同。
+    let dir = std::env::temp_dir().join("litecapper-number-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("应能创建测试临时目录");
+    let target = export::png::PngTarget::with_dir(dir.clone());
+    let outcome = export::ExportTarget::export(&target, &composed).expect("序号图应可导出");
+    let decoded = image::open(std::path::PathBuf::from(&outcome.detail)).expect("PNG 应可解码");
+    assert_eq!(decoded.dimensions(), (200, 120));
+    let exported = decoded.to_rgba8();
+    let first_center = ((40 * 200 + 40) * 4) as usize;
+    assert_ne!(
+        &exported.as_raw()[first_center..first_center + 4],
+        &base.rgba[first_center..first_center + 4],
+        "导出图第一条序号区域应与底图不同"
+    );
+    let second_center = ((80 * 200 + 140) * 4) as usize;
+    assert_ne!(
+        &exported.as_raw()[second_center..second_center + 4],
+        &base.rgba[second_center..second_center + 4],
+        "导出图第二条序号区域应与底图不同"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // 序号也参与选择命中测试。
+    session.set_tool(ToolKind::Select);
+    assert_eq!(session.select_at(Point { x: 40.0, y: 40.0 }), Some(0));
+    assert_eq!(session.select_at(Point { x: 60.0, y: 40.0 }), None);
+}
+
+#[test]
+fn select_and_delete_removes_only_target_and_undo_restores_pixels() {
+    let base = solid_frame(120, 80, [255, 255, 255, 255]);
+    let mut session = AnnotationSession::open(base.clone());
+    session.set_tool(ToolKind::Rect);
+    assert!(session.add_drag(Point { x: 8.0, y: 8.0 }, Point { x: 40.0, y: 32.0 }));
+    session.set_tool(ToolKind::Arrow);
+    assert!(session.add_drag(Point { x: 60.0, y: 60.0 }, Point { x: 100.0, y: 60.0 }));
+    let before_delete = session.compose().expect("删除前合成应成功");
+
+    session.set_tool(ToolKind::Select);
+    assert_eq!(
+        session.select_at(Point { x: 80.0, y: 60.0 }),
+        Some(1),
+        "点击箭头线段应命中箭头"
+    );
+    assert_eq!(session.selected_index(), Some(1));
+    assert!(session.delete_selected());
+    assert_eq!(session.annotations().len(), 1, "只应移除选中的箭头");
+    assert_eq!(session.selected_index(), None, "删除后应清空选中态");
+
+    let after_delete = session.compose().expect("删除后合成应成功");
+    assert_ne!(
+        pixel(&after_delete, 8, 20),
+        pixel(&base, 8, 20),
+        "未选中的矩形应保留"
+    );
+    assert_eq!(
+        pixel(&after_delete, 80, 60),
+        pixel(&base, 80, 60),
+        "被删除的箭头原位置应恢复为底图"
+    );
+
+    assert!(session.undo());
+    let restored = session.compose().expect("撤销后合成应成功");
+    assert_eq!(
+        restored.rgba, before_delete.rgba,
+        "撤销删除后应逐像素恢复删除前图像"
+    );
+
+    // 删除唯一一条标注后恢复底图，再撤销回到标注状态。
+    let mut single = AnnotationSession::open(base.clone());
+    single.set_tool(ToolKind::Rect);
+    assert!(single.add_drag(Point { x: 8.0, y: 8.0 }, Point { x: 40.0, y: 32.0 }));
+    let annotated = single.compose().expect("单标注合成应成功");
+    single.set_tool(ToolKind::Select);
+    assert_eq!(single.select_at(Point { x: 20.0, y: 20.0 }), Some(0));
+    assert!(single.delete_selected());
+    assert_eq!(
+        single.compose().expect("空标注合成应成功"),
+        base,
+        "删除唯一标注后应与底图逐像素一致"
+    );
+    assert!(single.undo());
+    assert_eq!(
+        single.compose().expect("撤销后合成应成功").rgba,
+        annotated.rgba
+    );
+}
+
+#[test]
+fn select_at_picks_topmost_annotation_and_misses_return_none() {
+    let base = solid_frame(120, 80, [255, 255, 255, 255]);
+    let mut session = AnnotationSession::open(base);
+    session.set_tool(ToolKind::Rect);
+    assert!(session.add_drag(Point { x: 10.0, y: 10.0 }, Point { x: 50.0, y: 50.0 }));
+    session.set_tool(ToolKind::Mosaic);
+    assert!(session.add_drag(Point { x: 20.0, y: 20.0 }, Point { x: 40.0, y: 40.0 }));
+
+    session.set_tool(ToolKind::Select);
+    assert_eq!(
+        session.select_at(Point { x: 30.0, y: 30.0 }),
+        Some(1),
+        "重叠区域应选中最后绘制的标注"
+    );
+    assert_eq!(session.selected_index(), Some(1));
+    assert_eq!(session.selected_bounds(), Some((20.0, 20.0, 20.0, 20.0)));
+    assert_eq!(session.select_at(Point { x: 100.0, y: 10.0 }), None);
+    assert_eq!(session.selected_index(), None);
+
+    // 撤销/重做与切换工具都会清空选中态。
+    assert_eq!(session.select_at(Point { x: 30.0, y: 30.0 }), Some(1));
+    assert!(session.undo());
+    assert_eq!(session.selected_index(), None, "撤销应清空选中态");
+    assert!(session.redo());
+    assert!(session.select_at(Point { x: 30.0, y: 30.0 }).is_some());
+    session.set_tool(ToolKind::Rect);
+    assert_eq!(session.selected_index(), None, "切换工具应清空选中态");
 }

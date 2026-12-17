@@ -10,6 +10,7 @@ pub struct AnnotationSession {
     model: AnnotationModel,
     tool: ToolKind,
     text_anchor: Option<Point>,
+    selected: Option<usize>,
 }
 
 impl AnnotationSession {
@@ -20,6 +21,7 @@ impl AnnotationSession {
             model: AnnotationModel::new(),
             tool: ToolKind::default(),
             text_anchor: None,
+            selected: None,
         }
     }
 
@@ -38,9 +40,10 @@ impl AnnotationSession {
         self.tool
     }
 
-    /// 切换工具；离开文字工具时清空待定文字锚点。
+    /// 切换工具；离开文字工具时清空待定文字锚点，并清空选中态。
     pub fn set_tool(&mut self, tool: ToolKind) {
         self.tool = tool;
+        self.selected = None;
         if tool != ToolKind::Text {
             self.text_anchor = None;
         }
@@ -62,6 +65,7 @@ impl AnnotationSession {
             return false;
         };
         self.model.add(annotation);
+        self.selected = None;
         true
     }
 
@@ -74,18 +78,77 @@ impl AnnotationSession {
             return false;
         };
         self.model.add(annotation);
+        self.selected = None;
         self.text_anchor = None;
         true
     }
 
+    /// 在点击位置添加序号标注；编号取现有最大编号 + 1（从 1 开始，不重排已有编号）。
+    pub fn add_number(&mut self, point: Point) -> bool {
+        let number = self
+            .model
+            .annotations()
+            .iter()
+            .filter_map(|annotation| match annotation {
+                Annotation::Number { number, .. } => Some(*number),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        self.model.add(Annotation::number_at(point, number));
+        self.selected = None;
+        true
+    }
+
+    /// 点击选择标注：命中则记录最上层标注索引并返回，未命中清空选中并返回 `None`。
+    pub fn select_at(&mut self, point: Point) -> Option<usize> {
+        let hit = crate::annotate::tools::hit_test_any(self.model.annotations(), point);
+        self.selected = hit;
+        hit
+    }
+
+    /// 当前选中的标注索引。
+    pub fn selected_index(&self) -> Option<usize> {
+        self.selected
+    }
+
+    /// 当前选中标注的物理像素包围盒 (x, y, width, height)。
+    pub fn selected_bounds(&self) -> Option<(f32, f32, f32, f32)> {
+        self.selected
+            .and_then(|index| self.model.annotations().get(index))
+            .map(Annotation::bounds)
+    }
+
+    /// 清空选中态。
+    pub fn clear_selection(&mut self) {
+        self.selected = None;
+    }
+
+    /// 删除当前选中的标注；没有选中或删除失败返回 `false`。
+    pub fn delete_selected(&mut self) -> bool {
+        let Some(index) = self.selected.take() else {
+            return false;
+        };
+        self.model.remove_at(index)
+    }
+
     /// 撤销一步。
     pub fn undo(&mut self) -> bool {
-        self.model.undo()
+        let changed = self.model.undo();
+        if changed {
+            self.selected = None;
+        }
+        changed
     }
 
     /// 重做一步。
     pub fn redo(&mut self) -> bool {
-        self.model.redo()
+        let changed = self.model.redo();
+        if changed {
+            self.selected = None;
+        }
+        changed
     }
 
     /// 是否可撤销。

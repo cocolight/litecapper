@@ -20,3 +20,4 @@
 | 7 | 长截图：滚动抓帧并拼接为一张长图 | `src/capture/`（抓帧扩展）、`src/stitch/`（新建） | baseline | feature/long-screenshot | done | 3 | 自动滚动抓帧后输出一张高度大于单屏的 PNG；相邻帧重叠区不重复，吸顶元素只出现一次 |
 | 8 | 关于界面：显示 Slint 署名与项目许可证 | `src/ui/`、`src/app/` | vibe | feature/about | done | 1 | 顶层菜单可进入关于界面，可见 `AboutSlint` 署名与项目许可证全文入口 |
 | 9 | 窗口选择截图：悬停高亮最上层窗口并点击截取 | `src/capture/`、`src/region/`、`src/ui/`、`src/main.rs` | baseline | - | done | 3 | 主窗口提供「窗口截图」；进入后悬停高亮最上层候选窗口，点击输出窗口与主屏交集的物理尺寸图像且像素与冻结帧一致；Esc 取消不产生图像，未命中窗口的点击不关闭遮罩；非 Windows 返回明确不支持 |
+| 10 | 标注增强：马赛克/模糊、序号标注、选中并删除单个标注 | `src/annotate/`、`src/app/annotate_flow.rs`、`src/ui/main.slint` | vibe | - | done | 5 | 导出图中马赛克或模糊区域像素与底图不同且框外像素不变；添加两条序号标注后导出图可见 1、2；选中并删除一条标注只移除该条，撤销后逐像素恢复底图 |
