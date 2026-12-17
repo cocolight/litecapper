@@ -54,8 +54,8 @@ esac
 
 CONF=.agents/spec-draft.conf
 if [ ! -f "$CONF" ]; then
-  echo "错误：缺少 $CONF（探测规则）。它由模板提供，负责找代码位置、抽符号、认测试。" >&2
-  echo "      从模板仓库取回该文件，或补齐 path_candidates / symbol_re / test_re / test_block_prefix。" >&2
+  echo "错误：缺少 $CONF（探测规则）。它负责找代码位置、抽符号、认测试。" >&2
+  echo "      补齐 path_candidates / symbol_re / test_re / test_block_prefix 后重跑。" >&2
   exit 2
 fi
 
@@ -74,7 +74,7 @@ missing=""
 [ -n "$TEST_RE" ] || missing="$missing test_re"
 if [ -n "$missing" ]; then
   echo "错误：$CONF 缺值：$missing" >&2
-  echo "      这些是探测规则，按项目技术栈填写后再跑（写法见模板仓库 example/ 的 .agents/spec-draft.conf）。" >&2
+  echo "      这些是探测规则，按项目技术栈填写后再跑。" >&2
   exit 2
 fi
 

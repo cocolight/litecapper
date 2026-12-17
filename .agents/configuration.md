@@ -65,22 +65,12 @@ git update-index --chmod=+x scripts/x.sh       # 修复
 
 ## 3. 目录约定
 
+完整目录结构见 [`architecture.md`](architecture.md) §1；本文件只补充其中未列出的配置与钩子目录：
+
 | 路径 | 用途 |
 |------|------|
-| `src/` | 源码 |
-| `tests/` | 测试 |
-| `docs` | **只放使用者文档**：安装、使用、API 参考、教程。工程文档不进这里 |
-| `.agents/` | 工程协作文档：流程 / 规格 / 架构 / 配置 / 完成定义 / 发版 / ADR / 扩展点，AI 与人共读 |
-| `.agents/specs/` | 模块规格（应然契约），状态写在文件头部；没有文件的模块即 `vibe` |
-| `.agents/skills/` | 可复用的 AI skill，按需自建（契约见 `skills/README.md`） |
-| `logs/` | 探索日志（`vibe` 阶段逐轮记录）；`logs/archive/` 放归档，由脚本创建 |
-| `scripts/` | 辅助脚本：check-all / check-fast / check-ready / spec-draft / log-archive / context-budget |
 | `.githooks/` | 本地 git 钩子（`pre-commit` 门禁、`pre-push` 只挂本机增强），clone 后执行一次 `git config core.hooksPath .githooks` |
 | `.github/workflows/` | CI 工作流 |
-
-两个目录的边界只有一条判据：**不读它，AI 会做错事吗？** 会 → `.agents/`；不会 → `docs`。
-
-详见 `architecture.md`；完成标准见 `definition-of-done.md`；"要加 X 改哪里"见 `extension-points.md`。
 
 ## 4. 检查与 CI
 
@@ -119,6 +109,8 @@ CI 会红 —— 这是刻意的，占位空转会制造「绿的空壳」，比
 ### 4.2 GitHub Actions
 
 模板生成的项目只带一个工作流：`.github/workflows/build.yml`，其 `test` job 目前是占位（打印一条错误并退出）。**第一步是把它改成真实命令**，否则 CI 每次都是红的。
+
+当前工作流先由 `changes` job 判断改动范围：仅当 `src/`、`tests/`、`Cargo.toml`、`Cargo.lock`、`build.rs` 有改动或推送 `v*` tag 时，才安装工具链并执行完整测试与 `test-windows`；纯文档 / 配置改动只跑 `./scripts/check-fast.sh` 结构门禁，`test-windows` 跳过。`test` 等 job 名称保持不变。
 
 首次推送到 GitHub 后，需要在仓库设置里补齐三步：
 

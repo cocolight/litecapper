@@ -17,8 +17,14 @@ permissions:
 # runner 镜像显式钉版本，不跟随 ubuntu-latest：隐式跟随会在 GitHub 切换镜像时
 # 让 CI 行为突变（例如系统依赖的包名变化）。升级镜像前请先在分支上验证依赖。
 jobs:
-  test:
+  # 判断改动范围：只有 Rust 代码 / 构建配置改动，或 tag 推送时，才跑编译、测试与 Windows 验收。
+  # 纯文档 / 配置改动只跑结构门禁，不安装 Rust 工具链，也不跑 test-windows。
+  changes:
+    name: 改动范围
     runs-on: ubuntu-24.04
+    outputs:
+      diff_base: ${{ steps.scope.outputs.ref }}
+      code_changed: ${{ steps.scope.outputs.code_changed }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -29,11 +35,12 @@ jobs:
       # 会把主分支已合并的改动（含对 ADR 的合法改动）算进本 PR。
       # push 取事件前一个提交（before）：只认 HEAD 时工作区无 diff，
       # 「ADR 只增不改」断言在直推场景会恒绿、等于关闭。
-      # 新分支 / 首次推送取不到 before 时退回 HEAD^，仍取不到才用 HEAD（无可比对历史）。
-      - name: 计算对比基准（PR 用 merge-base，push 用上一提交）
-        id: diffbase
+      # 新分支 / 首次推送取不到 before 时退回 HEAD^，仍取不到才用 HEAD（无可比对历史，按有代码改动处理）。
+      - name: 计算对比基准与改动范围
+        id: scope
         env:
           EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
@@ -49,8 +56,27 @@ jobs:
           fi
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
+          code_changed=false
+          if [ "${REF#refs/tags/}" != "$REF" ] || [ "$ref" = "$HEAD_SHA" ]; then
+            code_changed=true
+          elif git diff --name-only "$ref" "$HEAD_SHA" \
+            | grep -qE '^(src/|tests/|Cargo\.toml$|Cargo\.lock$|build\.rs$)'; then
+            code_changed=true
+          fi
+          echo "code_changed=$code_changed" >> "$GITHUB_OUTPUT"
+          echo "对比基准：$ref；需要跑代码测试：$code_changed"
+
+  test:
+    needs: changes
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
       # 安装依赖：Rust 工具链（含 rustfmt / clippy）、Linux 构建 Slint 所需系统库、拉取 crate。
       - name: 安装依赖
+        if: needs.changes.outputs.code_changed == 'true'
         run: |
           set -eu
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
@@ -64,13 +90,23 @@ jobs:
       # 门禁 + 测试 + Lint 都在这一个脚本里，本地跑同一条命令结果一致。
       # 测试与 Lint 的具体命令在 .agents/test-cmd、.agents/lint-cmd 各填一行。
       - name: 门禁与测试
+        if: needs.changes.outputs.code_changed == 'true'
         env:
-          CHECK_FAST_DIFF_BASE: ${{ steps.diffbase.outputs.ref || 'HEAD' }}
+          CHECK_FAST_DIFF_BASE: ${{ needs.changes.outputs.diff_base }}
         run: ./scripts/check-all.sh
+
+      # 仅文档 / 配置改动不跑 Rust 测试与 Lint，只验证规格、路由与结构契约。
+      - name: 仅文档改动的结构门禁
+        if: needs.changes.outputs.code_changed != 'true'
+        env:
+          CHECK_FAST_DIFF_BASE: ${{ needs.changes.outputs.diff_base }}
+        run: ./scripts/check-fast.sh
 
   # Windows 真实验收：ADR-0004 定 Windows 首版验收平台，真实抓屏须在有图形会话的
   # Windows runner 上跑；Ubuntu job 只覆盖编译与纯逻辑测试，两者不互相替代。
   test-windows:
+    needs: changes
+    if: needs.changes.outputs.code_changed == 'true'
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v7
