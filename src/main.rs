@@ -2,6 +2,8 @@
 // 运行: cargo run
 slint::include_modules!();
 
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -43,7 +45,6 @@ impl ScrollDriver for PlatformScrollDriver {
 
 fn main() {
     let app = MainWindow::new().expect("创建窗口失败");
-    let overlay = RegionOverlay::new().expect("创建选区遮罩失败");
     let editor = AnnotationEditor::new().expect("创建标注窗口失败");
     let about_window = AboutWindow::new().expect("创建关于窗口失败");
     about_window.set_app_version(about::project_version().into());
@@ -103,15 +104,15 @@ fn main() {
     // 遮罩显示冻结画面而非黑屏；确认后直接从冻结帧裁剪，避免隐藏遮罩后再抓屏的竞态。
     {
         let weak_app = app.as_weak();
-        let weak_overlay = overlay.as_weak();
         let epoch_ui = Arc::clone(&epoch);
+        let latest_ui = latest.clone();
         let frozen_ui = Arc::clone(&frozen);
         let mode_ui = Arc::clone(&overlay_mode);
         app.on_capture_region(move || {
             start_region_capture(
                 &weak_app,
-                &weak_overlay,
                 &epoch_ui,
+                &latest_ui,
                 &frozen_ui,
                 &mode_ui,
                 OverlayMode::RegionCapture,
@@ -121,208 +122,19 @@ fn main() {
 
     {
         let weak_app = app.as_weak();
-        let weak_overlay = overlay.as_weak();
         let epoch_ui = Arc::clone(&epoch);
+        let latest_ui = latest.clone();
         let frozen_ui = Arc::clone(&frozen);
         let mode_ui = Arc::clone(&overlay_mode);
         app.on_long_capture(move || {
             start_region_capture(
                 &weak_app,
-                &weak_overlay,
                 &epoch_ui,
+                &latest_ui,
                 &frozen_ui,
                 &mode_ui,
                 OverlayMode::LongCapture,
             );
-        });
-    }
-
-    // 用户拖选完成：逻辑像素 → 物理像素选区（换算集中在 region/）。
-    {
-        let weak_app = app.as_weak();
-        let weak_overlay = overlay.as_weak();
-        let epoch_ui = Arc::clone(&epoch);
-        let latest_ui = latest.clone();
-        let frozen_ui = Arc::clone(&frozen);
-        let mode_ui = Arc::clone(&overlay_mode);
-        overlay.on_region_selected(move |x, y, width, height| {
-            let (Some(app), Some(overlay)) = (weak_app.upgrade(), weak_overlay.upgrade()) else {
-                return;
-            };
-            let mode = match mode_ui.lock() {
-                Ok(guard) => *guard,
-                Err(_) => OverlayMode::RegionCapture,
-            };
-
-            let frozen_frame = match frozen_ui.lock() {
-                Ok(mut slot) => slot.take(),
-                Err(_) => {
-                    overlay.hide().expect("隐藏选区遮罩失败");
-                    overlay.set_frozen(slint::Image::default());
-                    app.set_status("截图状态异常，请重试".into());
-                    return;
-                }
-            };
-            let Some(frozen_frame) = frozen_frame else {
-                overlay.hide().expect("隐藏选区遮罩失败");
-                overlay.set_frozen(slint::Image::default());
-                app.set_status("区域截图已失效，请重新点击截图".into());
-                return;
-            };
-
-            // 遮罩是覆盖主屏的全屏窗口；用其 scale 与冻结帧物理尺寸把逻辑选区换算为物理像素。
-            let scale_factor = overlay.window().scale_factor();
-            let selection = Selection {
-                x,
-                y,
-                width,
-                height,
-            };
-            let region = match selection
-                .to_region(scale_factor, (frozen_frame.width, frozen_frame.height))
-            {
-                Ok(region) => region,
-                Err(err) => {
-                    overlay.hide().expect("隐藏选区遮罩失败");
-                    overlay.set_frozen(slint::Image::default());
-                    app.set_status(format!("{err}").into());
-                    return;
-                }
-            };
-
-            // 长截图期间隐藏主窗口，避免它遮挡选区、出现在后续抓帧里或挡住滚轮目标；
-            // 先隐藏主窗口再隐藏全屏遮罩，避免两者交替时屏幕闪一下。
-            if mode == OverlayMode::LongCapture {
-                app.hide().expect("隐藏主窗口失败");
-            }
-            overlay.hide().expect("隐藏选区遮罩失败");
-            overlay.set_frozen(slint::Image::default());
-
-            let request = epoch_ui.begin();
-            if mode == OverlayMode::LongCapture {
-                let first_frame = match frozen_frame.crop(&region) {
-                    Ok(frame) => frame,
-                    Err(err) => {
-                        if let Some(app) = weak_app.upgrade() {
-                            show_main_window_front(&app);
-                            app.set_status(format!("{err}").into());
-                        }
-                        return;
-                    }
-                };
-                let center_x = frozen_frame.origin_x + region.x + (region.width / 2) as i32;
-                let center_y = frozen_frame.origin_y + region.y + (region.height / 2) as i32;
-
-                let weak_app_thread = weak_app.clone();
-                let epoch_thread = Arc::clone(&epoch_ui);
-                let latest_thread = latest_ui.clone();
-                thread::spawn(move || {
-                    // 等待遮罩与主窗口彻底隐藏、桌面恢复后再向选区中心窗口投递滚轮。
-                    thread::sleep(Duration::from_millis(200));
-                    let input = ScrollInput::new();
-                    let outcome = match input.wheel_target_at(center_x, center_y) {
-                        Ok(target) => {
-                            let scroller = PlatformScrollDriver { target };
-                            let backend = make_backend();
-                            let options = LongCaptureOptions::default();
-                            let epoch_check = Arc::clone(&epoch_thread);
-                            scroll_flow::run_long_capture(
-                                &backend,
-                                &scroller,
-                                &region,
-                                first_frame,
-                                &options,
-                                thread::sleep,
-                                move || epoch_check.is_current(request),
-                            )
-                        }
-                        Err(err) => Err(LongCaptureError::Scroll(err)),
-                    };
-
-                    let message = match outcome {
-                        Ok(result) => {
-                            let size = (result.frame.width, result.frame.height);
-                            let suffix = if result.stopped_by_limit {
-                                "（达到长度上限）"
-                            } else {
-                                ""
-                            };
-                            let report = litecapper::export::export_both(result.frame.clone());
-                            latest_thread.set(result.frame);
-                            Some(format!(
-                                "长截图完成：{}×{} 物理像素（{} 帧）{suffix} — {}",
-                                size.0,
-                                size.1,
-                                result.frame_count,
-                                format_status(report)
-                            ))
-                        }
-                        Err(LongCaptureError::Cancelled) => None,
-                        Err(err) => Some(format!("{err}")),
-                    };
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(app) = weak_app_thread.upgrade() {
-                            // 无论成功、失败还是被新操作取代，都恢复并置前显示主窗口。
-                            show_main_window_front(&app);
-                            if let (true, Some(message)) =
-                                (epoch_thread.is_current(request), message)
-                            {
-                                app.set_status(message.into());
-                            }
-                        }
-                    });
-                });
-                return;
-            }
-
-            let outcome =
-                capture_flow::capture_region(&frozen_frame, request, RegionAction::Confirm, region);
-            match outcome {
-                capture_flow::RegionOutcome::Cancelled => {
-                    app.set_status("已取消区域截图".into());
-                }
-                capture_flow::RegionOutcome::Captured { region, result } => {
-                    let status = match result.outcome {
-                        Ok(frame) => {
-                            let size = (frame.width, frame.height);
-                            latest_ui.set(frame);
-                            format!(
-                                "区域截图就绪：{}×{} 物理像素（选区 {}×{}）",
-                                size.0, size.1, region.width, region.height
-                            )
-                        }
-                        Err(err) => format!("{err}"),
-                    };
-                    app.set_status(status.into());
-                }
-            }
-        });
-    }
-
-    // 用户按 Esc 取消：隐藏遮罩、清空冻结帧，不产生图像。
-    {
-        let weak_app = app.as_weak();
-        let weak_overlay = overlay.as_weak();
-        let frozen_ui = Arc::clone(&frozen);
-        let mode_ui = Arc::clone(&overlay_mode);
-        overlay.on_region_cancelled(move || {
-            if let (Some(app), Some(overlay)) = (weak_app.upgrade(), weak_overlay.upgrade()) {
-                overlay.hide().expect("隐藏选区遮罩失败");
-                overlay.set_frozen(slint::Image::default());
-                if let Ok(mut slot) = frozen_ui.lock() {
-                    *slot = None;
-                }
-                let was_long = mode_ui
-                    .lock()
-                    .map(|guard| *guard == OverlayMode::LongCapture)
-                    .unwrap_or(false);
-                let status = if was_long {
-                    "已取消长截图，未产生图像"
-                } else {
-                    "已取消区域截图，未产生图像"
-                };
-                app.set_status(status.into());
-            }
         });
     }
 
@@ -685,14 +497,14 @@ fn main() {
 
     // ---- 托盘与全局快捷键（ROADMAP #6，仅 Windows）----
     let weak_app_platform = app.as_weak();
-    let weak_overlay_platform = overlay.as_weak();
     let epoch_platform = Arc::clone(&epoch);
+    let latest_platform = latest.clone();
     let frozen_platform = Arc::clone(&frozen);
     let mode_platform = Arc::clone(&overlay_mode);
     let platform_result = platform::Platform::start(move |event| {
         let weak_app = weak_app_platform.clone();
-        let weak_overlay = weak_overlay_platform.clone();
         let epoch = Arc::clone(&epoch_platform);
+        let latest = latest_platform.clone();
         let frozen = Arc::clone(&frozen_platform);
         let mode = Arc::clone(&mode_platform);
         let _ = slint::invoke_from_event_loop(move || match event {
@@ -704,8 +516,8 @@ fn main() {
             PlatformEvent::CaptureRegion => {
                 start_region_capture(
                     &weak_app,
-                    &weak_overlay,
                     &epoch,
+                    &latest,
                     &frozen,
                     &mode,
                     OverlayMode::RegionCapture,
@@ -734,8 +546,8 @@ fn main() {
 /// 触发一次区域截图或长截图：抓整屏作为冻结底图后显示遮罩（主窗口按钮与全局快捷键共用）。
 fn start_region_capture(
     weak_app: &slint::Weak<MainWindow>,
-    weak_overlay: &slint::Weak<RegionOverlay>,
     epoch: &Arc<capture_flow::Epoch>,
+    latest: &LatestFrame,
     frozen: &Arc<Mutex<Option<Frame>>>,
     overlay_mode: &Arc<Mutex<OverlayMode>>,
     mode: OverlayMode,
@@ -747,14 +559,14 @@ fn start_region_capture(
         OverlayMode::RegionCapture => "区域截图：准备中…",
         OverlayMode::LongCapture => "长截图：准备中…",
     };
-    if let (Some(app), Some(_overlay)) = (weak_app.upgrade(), weak_overlay.upgrade()) {
+    if let Some(app) = weak_app.upgrade() {
         app.set_status(preparing.into());
     }
 
     let request = epoch.begin();
     let weak_app_thread = weak_app.clone();
-    let weak_overlay_thread = weak_overlay.clone();
     let epoch_thread = Arc::clone(epoch);
+    let latest_thread = latest.clone();
     let frozen_thread = Arc::clone(frozen);
 
     thread::spawn(move || {
@@ -765,9 +577,7 @@ fn start_region_capture(
             if !epoch_thread.is_current(result.request) {
                 return;
             }
-            let (Some(app), Some(overlay)) =
-                (weak_app_thread.upgrade(), weak_overlay_thread.upgrade())
-            else {
+            let Some(app) = weak_app_thread.upgrade() else {
                 return;
             };
             match result.outcome {
@@ -780,21 +590,14 @@ fn start_region_capture(
                         app.set_status(status.into());
                         return;
                     }
-                    overlay.set_frozen(frame_to_image(&frame));
-                    match frozen_thread.lock() {
-                        Ok(mut slot) => *slot = Some(frame),
-                        Err(_) => {
-                            app.set_status("截图状态异常，请重试".into());
-                            return;
-                        }
-                    }
-                    // 先设好底图再显示，首帧就是冻结画面而不是黑屏。
-                    overlay.show().expect("显示选区遮罩失败");
-                    let prompt = match mode {
-                        OverlayMode::RegionCapture => "区域截图：拖动选择范围，Esc 取消",
-                        OverlayMode::LongCapture => "长截图：拖动选择滚动区域，Esc 取消",
-                    };
-                    app.set_status(prompt.into());
+                    open_region_overlay(
+                        weak_app_thread,
+                        epoch_thread,
+                        latest_thread,
+                        frozen_thread,
+                        mode,
+                        frame,
+                    );
                 }
                 Err(err) => {
                     app.set_status(format!("{err}").into());
@@ -804,27 +607,320 @@ fn start_region_capture(
     });
 }
 
-/// 恢复并置前显示主窗口；Windows 上绕过前台锁定把窗口抬到最前。
+thread_local! {
+    /// 当前活动的选区遮罩。每次选区新建 Slint 窗口，首次映射前预渲染首帧，避免复用隐藏窗口先闪黑再重绘。
+    static ACTIVE_OVERLAY: RefCell<Option<Rc<RegionOverlay>>> = const { RefCell::new(None) };
+}
+
+/// 新建并显示选区遮罩，绑定本次选区的确认/取消回调。
+fn open_region_overlay(
+    weak_app: slint::Weak<MainWindow>,
+    epoch: Arc<capture_flow::Epoch>,
+    latest: LatestFrame,
+    frozen: Arc<Mutex<Option<Frame>>>,
+    mode: OverlayMode,
+    frame: Frame,
+) {
+    let Some(app) = weak_app.upgrade() else {
+        return;
+    };
+    // 仅替换旧的遮罩窗口；旧窗口已隐藏时，新建窗口可避免复用隐藏表面产生黑帧。
+    ACTIVE_OVERLAY.with(|slot| {
+        if let Some(previous) = slot.borrow_mut().take() {
+            let _ = previous.hide();
+        }
+    });
+    let overlay = match RegionOverlay::new() {
+        Ok(overlay) => Rc::new(overlay),
+        Err(err) => {
+            app.set_status(format!("创建选区遮罩失败：{err}").into());
+            return;
+        }
+    };
+
+    // 用户拖选完成：逻辑像素 → 物理像素选区（换算集中在 region/）。
+    {
+        let weak_app_cb = weak_app.clone();
+        let weak_overlay = overlay.as_weak();
+        let epoch_cb = Arc::clone(&epoch);
+        let latest_cb = latest.clone();
+        let frozen_cb = Arc::clone(&frozen);
+        overlay.on_region_selected(move |x, y, width, height| {
+            let (Some(app), Some(overlay)) = (weak_app_cb.upgrade(), weak_overlay.upgrade()) else {
+                return;
+            };
+
+            let frozen_frame = match frozen_cb.lock() {
+                Ok(mut slot) => slot.take(),
+                Err(_) => {
+                    overlay.hide().expect("隐藏选区遮罩失败");
+                    app.set_status("截图状态异常，请重试".into());
+                    return;
+                }
+            };
+            let Some(frozen_frame) = frozen_frame else {
+                overlay.hide().expect("隐藏选区遮罩失败");
+                app.set_status("区域截图已失效，请重新点击截图".into());
+                return;
+            };
+
+            // 遮罩是覆盖主屏的窗口；用其 scale 与冻结帧物理尺寸把逻辑选区换算为物理像素。
+            let scale_factor = overlay.window().scale_factor();
+            let selection = Selection {
+                x,
+                y,
+                width,
+                height,
+            };
+            let region = match selection
+                .to_region(scale_factor, (frozen_frame.width, frozen_frame.height))
+            {
+                Ok(region) => region,
+                Err(err) => {
+                    // 零面积或越界选区不关闭遮罩，保留冻结帧让用户重新拖选或按 Esc 取消。
+                    if let Ok(mut slot) = frozen_cb.lock() {
+                        *slot = Some(frozen_frame);
+                    }
+                    app.set_status(format!("{err}").into());
+                    return;
+                }
+            };
+
+            // 长截图期间隐藏主窗口，避免它遮挡选区、出现在后续抓帧里或挡住滚轮目标；
+            // 先隐藏主窗口再隐藏遮罩，避免两者交替时屏幕闪一下。
+            if mode == OverlayMode::LongCapture {
+                app.hide().expect("隐藏主窗口失败");
+            }
+            overlay.hide().expect("隐藏选区遮罩失败");
+
+            let request = epoch_cb.begin();
+            if mode == OverlayMode::LongCapture {
+                let first_frame = match frozen_frame.crop(&region) {
+                    Ok(frame) => frame,
+                    Err(err) => {
+                        if let Some(app) = weak_app_cb.upgrade() {
+                            show_main_window_front(&app);
+                            app.set_status(format!("{err}").into());
+                        }
+                        return;
+                    }
+                };
+                let center_x = frozen_frame.origin_x + region.x + (region.width / 2) as i32;
+                let center_y = frozen_frame.origin_y + region.y + (region.height / 2) as i32;
+
+                let weak_app_thread = weak_app_cb.clone();
+                let epoch_thread = Arc::clone(&epoch_cb);
+                let latest_thread = latest_cb.clone();
+                thread::spawn(move || {
+                    // 等待遮罩与主窗口彻底隐藏、桌面恢复后再向选区中心窗口投递滚轮。
+                    thread::sleep(Duration::from_millis(200));
+                    let input = ScrollInput::new();
+                    let outcome = match input.wheel_target_at(center_x, center_y) {
+                        Ok(target) => {
+                            let scroller = PlatformScrollDriver { target };
+                            let backend = make_backend();
+                            let options = LongCaptureOptions::default();
+                            let epoch_check = Arc::clone(&epoch_thread);
+                            scroll_flow::run_long_capture(
+                                &backend,
+                                &scroller,
+                                &region,
+                                first_frame,
+                                &options,
+                                thread::sleep,
+                                move || epoch_check.is_current(request),
+                            )
+                        }
+                        Err(err) => Err(LongCaptureError::Scroll(err)),
+                    };
+
+                    let message = match outcome {
+                        Ok(result) => {
+                            let size = (result.frame.width, result.frame.height);
+                            let suffix = if result.stopped_by_limit {
+                                "（达到长度上限）"
+                            } else {
+                                ""
+                            };
+                            let report = litecapper::export::export_both(result.frame.clone());
+                            latest_thread.set(result.frame);
+                            Some(format!(
+                                "长截图完成：{}×{} 物理像素（{} 帧）{suffix} — {}",
+                                size.0,
+                                size.1,
+                                result.frame_count,
+                                format_status(report)
+                            ))
+                        }
+                        Err(LongCaptureError::Cancelled) => None,
+                        Err(err) => Some(format!("{err}")),
+                    };
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(app) = weak_app_thread.upgrade() {
+                            // 无论成功、失败还是被新操作取代，都恢复并置前显示主窗口。
+                            show_main_window_front(&app);
+                            if let (true, Some(message)) =
+                                (epoch_thread.is_current(request), message)
+                            {
+                                app.set_status(message.into());
+                            }
+                        }
+                    });
+                });
+                return;
+            }
+
+            let outcome =
+                capture_flow::capture_region(&frozen_frame, request, RegionAction::Confirm, region);
+            match outcome {
+                capture_flow::RegionOutcome::Cancelled => {
+                    app.set_status("已取消区域截图".into());
+                }
+                capture_flow::RegionOutcome::Captured { region, result } => {
+                    let status = match result.outcome {
+                        Ok(frame) => {
+                            let size = (frame.width, frame.height);
+                            latest_cb.set(frame);
+                            format!(
+                                "区域截图就绪：{}×{} 物理像素（选区 {}×{}）",
+                                size.0, size.1, region.width, region.height
+                            )
+                        }
+                        Err(err) => format!("{err}"),
+                    };
+                    app.set_status(status.into());
+                }
+            }
+        });
+    }
+
+    // 用户按 Esc 取消：隐藏遮罩、清空冻结帧，不产生图像。
+    {
+        let weak_app_cb = weak_app.clone();
+        let weak_overlay = overlay.as_weak();
+        let frozen_cb = Arc::clone(&frozen);
+        overlay.on_region_cancelled(move || {
+            if let (Some(app), Some(overlay)) = (weak_app_cb.upgrade(), weak_overlay.upgrade()) {
+                overlay.hide().expect("隐藏选区遮罩失败");
+                if let Ok(mut slot) = frozen_cb.lock() {
+                    *slot = None;
+                }
+                let status = if mode == OverlayMode::LongCapture {
+                    "已取消长截图，未产生图像"
+                } else {
+                    "已取消区域截图，未产生图像"
+                };
+                app.set_status(status.into());
+            }
+        });
+    }
+
+    // 遮罩不用全屏状态，改为在显示前按冻结帧物理尺寸铺满主屏，避免 Windows 全屏切换闪动。
+    overlay
+        .window()
+        .set_position(slint::PhysicalPosition::new(0, 0));
+    overlay
+        .window()
+        .set_size(slint::PhysicalSize::new(frame.width, frame.height));
+    // 先设好底图再显示，首帧就是冻结画面而不是黑屏。
+    overlay.set_frozen(frame_to_image(&frame));
+    match frozen.lock() {
+        Ok(mut slot) => *slot = Some(frame),
+        Err(_) => {
+            app.set_status("截图状态异常，请重试".into());
+            return;
+        }
+    }
+    // Windows 上窗口映射后会先露出黑底，再绘制首帧；显示前用 DWM cloak 遮蔽，首帧提交后再解除。
+    let frame_generation = Rc::new(Cell::new(0u32));
+    let notifier_overlay = overlay.as_weak();
+    let notifier_generation = Rc::clone(&frame_generation);
+    let _ = overlay
+        .window()
+        .set_rendering_notifier(move |state, _| match state {
+            slint::RenderingState::RenderingSetup => {
+                if let Some(hwnd) = overlay_hwnd(&notifier_overlay) {
+                    platform::set_window_cloaked(hwnd, true);
+                }
+            }
+            slint::RenderingState::AfterRendering => {
+                let Some(hwnd) = overlay_hwnd(&notifier_overlay) else {
+                    return;
+                };
+                // 只在本机窗口真正映射后的渲染帧上安排解除遮蔽，避免露出映射前的黑底帧。
+                if !platform::is_window_visible(hwnd) {
+                    return;
+                }
+                let generation = notifier_generation.get().wrapping_add(1);
+                notifier_generation.set(generation);
+                let weak = notifier_overlay.clone();
+                let generation_check = Rc::clone(&notifier_generation);
+                slint::Timer::single_shot(Duration::from_millis(16), move || {
+                    if generation_check.get() != generation {
+                        return;
+                    }
+                    if let Some(hwnd) = overlay_hwnd(&weak) {
+                        platform::set_window_cloaked(hwnd, false);
+                    }
+                });
+            }
+            _ => {}
+        });
+    if let Err(err) = overlay.show() {
+        app.set_status(format!("显示选区遮罩失败：{err}").into());
+        return;
+    }
+    // 显式请求一次重绘，确保映射后的新帧提交后再解除遮蔽。
+    overlay.window().request_redraw();
+    ACTIVE_OVERLAY.with(|slot| {
+        *slot.borrow_mut() = Some(Rc::clone(&overlay));
+    });
+    let prompt = match mode {
+        OverlayMode::RegionCapture => "区域截图：拖动选择范围，Esc 取消",
+        OverlayMode::LongCapture => "长截图：拖动选择滚动区域，Esc 取消",
+    };
+    app.set_status(prompt.into());
+}
+
+/// 恢复并置前显示主窗口；仅在需要时改变最小化/可见状态，避免多余的窗口状态切换引发布局闪动。
 fn show_main_window_front(app: &MainWindow) {
-    app.window().set_minimized(false);
-    app.show().expect("显示主窗口失败");
+    let window = app.window();
+    if window.is_minimized() {
+        window.set_minimized(false);
+    }
+    if !window.is_visible() {
+        app.show().expect("显示主窗口失败");
+    }
+    #[cfg(windows)]
+    if let Some(hwnd) = window_hwnd(window) {
+        platform::bring_window_to_front(hwnd);
+    }
+}
+
+/// 取 Slint 窗口的 Win32 HWND；非 Windows 或取不到时返回 None。
+#[cfg(windows)]
+fn window_hwnd(window: &slint::Window) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let slint_handle = window.window_handle();
+    let handle = slint_handle.window_handle().ok()?;
+    match handle.as_raw() {
+        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
+        _ => None,
+    }
+}
+
+/// 取遮罩窗口 HWND；窗口尚未创建或非 Windows 返回 None。
+fn overlay_hwnd(weak: &slint::Weak<RegionOverlay>) -> Option<isize> {
     #[cfg(windows)]
     {
-        use raw_window_handle::HasWindowHandle;
-        use raw_window_handle::RawWindowHandle;
-
-        let hwnd =
-            app.window()
-                .window_handle()
-                .window_handle()
-                .ok()
-                .and_then(|handle| match handle.as_raw() {
-                    RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
-                    _ => None,
-                });
-        if let Some(hwnd) = hwnd {
-            platform::bring_window_to_front(hwnd);
-        }
+        weak.upgrade()
+            .and_then(|overlay| window_hwnd(overlay.window()))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = weak;
+        None
     }
 }
 

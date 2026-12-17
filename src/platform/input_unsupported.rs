@@ -31,3 +31,13 @@ impl WheelTarget {
 
 /// 非 Windows 平台窗口置前为空操作。
 pub fn bring_window_to_front(_hwnd: isize) {}
+
+/// 非 Windows 平台不支持 DWM cloak。
+pub fn set_window_cloaked(_hwnd: isize, _cloaked: bool) -> bool {
+    false
+}
+
+/// 非 Windows 平台恒为 false。
+pub fn is_window_visible(_hwnd: isize) -> bool {
+    false
+}
