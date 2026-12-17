@@ -3,6 +3,10 @@
 
 use std::fmt;
 
+pub mod window;
+
+pub use window::*;
+
 /// 一帧截图：RGBA8 物理像素，附所属显示器的原点与缩放因子。
 #[derive(Clone, Debug, PartialEq)]
 pub struct Frame {
@@ -90,14 +94,16 @@ impl std::error::Error for CaptureError {}
 
 /// 抓屏后端。实现只经此接缝接入，调用方不感知具体库（ADR-0004）。
 ///
-/// 当前覆盖单帧抓主屏（ROADMAP #2）与抓主屏选区（ROADMAP #3）；
-/// 窗口抓帧留到对应里程碑扩展，不提前定义空接口。
+/// 当前覆盖单帧抓主屏（ROADMAP #2）、抓主屏选区（ROADMAP #3）与可见窗口枚举（ROADMAP #9）。
 pub trait CaptureBackend {
     fn capture_primary(&self) -> Result<Frame, CaptureError>;
 
     /// 抓主屏中一段矩形选区；region 为主屏局部坐标的物理像素（ADR-0004 §2/§5）。
     /// 长截图对同一 region 重复调用本方法抓帧（ROADMAP #7），不另加接口。
     fn capture_region(&self, region: &crate::region::Region) -> Result<Frame, CaptureError>;
+
+    /// 枚举可见顶层窗口，按从最上层到最下层排序，并排除本进程窗口与最小化窗口。
+    fn list_windows(&self) -> Result<Vec<WindowInfo>, CaptureError>;
 }
 
 // 平台实现：Windows 走 xcap；其余平台保留编译，但运行时明确返回不支持，

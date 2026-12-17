@@ -1,5 +1,7 @@
 // 导出的纯逻辑测试：命名、帧槽与错误文案，CI 任意平台可跑。
 
+use std::path::PathBuf;
+
 use litecapper::capture::Frame;
 use litecapper::export::{ExportError, LatestFrame};
 
@@ -44,4 +46,21 @@ fn export_error_messages_are_user_facing() {
     assert!(png_err.contains("磁盘满"));
     let clip_err = ExportError::ClipboardFailed("被占用".to_string()).to_string();
     assert!(clip_err.contains("被占用"));
+}
+
+#[test]
+fn export_dir_from_pictures_base_appends_app_folder() {
+    let pictures = PathBuf::from("D:/OneDrive/Pictures");
+    assert_eq!(
+        litecapper::export::naming::export_dir_from(Some(pictures)),
+        PathBuf::from("D:/OneDrive/Pictures/litecapper")
+    );
+}
+
+#[test]
+fn export_dir_from_missing_base_falls_back_to_relative_pictures_dir() {
+    assert_eq!(
+        litecapper::export::naming::export_dir_from(None),
+        PathBuf::from("Pictures").join("litecapper")
+    );
 }

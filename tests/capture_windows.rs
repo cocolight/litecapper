@@ -38,3 +38,18 @@ fn region_capture_matches_requested_physical_size() {
     assert_eq!(frame.height, region.height, "帧高应等于选区物理高度");
     assert!(frame.has_consistent_buffer(), "RGBA8 缓冲长度应等于宽×高×4");
 }
+
+#[test]
+fn list_windows_excludes_current_process_and_has_valid_bounds() {
+    let windows = XcapBackend.list_windows().expect("应能枚举可见窗口");
+    let own_pid = std::process::id();
+    for window in &windows {
+        assert!(
+            window.width > 0 && window.height > 0,
+            "候选窗口应有正的物理宽高：{}x{}",
+            window.width,
+            window.height
+        );
+        assert_ne!(window.pid, own_pid, "不应包含当前进程自身窗口");
+    }
+}

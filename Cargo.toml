@@ -24,7 +24,7 @@ global-hotkey = "0.11"
 tray-icon = "0.28"
 # 长截图自动滚动：向选区中心窗口投递滚轮消息，以及取主窗口 HWND 置前显示（ROADMAP #7）；
 # 遮罩窗口显示前用 DWM cloak 遮蔽，首帧渲染后再解除，避免露出黑底首帧。
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Dwm"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Dwm", "Win32_UI_Shell", "Win32_System_Com"] }
 raw-window-handle = "0.6"
 
 [build-dependencies]

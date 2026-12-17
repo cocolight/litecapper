@@ -65,6 +65,23 @@ fn frozen_frame() -> litecapper::capture::Frame {
 }
 
 #[test]
+fn region_round_trips_to_logical_rectangle_and_point_scales_physically() {
+    let region = litecapper::region::Region {
+        x: 175,
+        y: 140,
+        width: 175,
+        height: 140,
+    };
+    let selection = region.to_selection(1.75);
+    assert_eq!((selection.x, selection.y), (100.0, 80.0));
+    assert_eq!((selection.width, selection.height), (100.0, 80.0));
+
+    assert_eq!(litecapper::region::logical_to_physical(100.4, 1.75), 176);
+    assert_eq!(litecapper::region::logical_to_physical(80.4, 1.75), 141);
+    assert_eq!(litecapper::region::logical_to_physical(33.6, 0.0), 34);
+}
+
+#[test]
 fn cancel_action_produces_no_image() {
     // 按 Esc 取消时不产生图像（ROADMAP #3 验收）。
     let frame = frozen_frame();
