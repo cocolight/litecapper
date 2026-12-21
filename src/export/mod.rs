@@ -6,6 +6,7 @@ pub mod naming;
 pub mod png;
 
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::capture::Frame;
@@ -76,16 +77,55 @@ impl LatestFrame {
     }
 }
 
-/// 一次导出的汇总结果：两个目标各自成功或失败，UI 据此拼 status。
+/// 一次导出的选项：保存目录覆盖与是否复制到剪贴板（ROADMAP #12）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportOptions {
+    /// 自定义 PNG 保存目录；`None` 时使用默认 `litecapper` 目录。
+    pub save_dir: Option<PathBuf>,
+    /// 是否同时写入剪贴板。
+    pub copy_to_clipboard: bool,
+}
+
+impl Default for ExportOptions {
+    fn default() -> Self {
+        Self {
+            save_dir: None,
+            copy_to_clipboard: true,
+        }
+    }
+}
+
+/// 一次导出的汇总结果：PNG 与剪贴板（关闭时无结果），UI 据此拼 status。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExportReport {
     pub png: Result<ExportOutcome, ExportError>,
-    pub clipboard: Result<ExportOutcome, ExportError>,
+    pub clipboard: Option<Result<ExportOutcome, ExportError>>,
 }
 
-/// 在工作线程执行一次完整导出（PNG + 剪贴板）。
-pub fn export_both(frame: Frame) -> ExportReport {
-    let png = png::PngTarget::default().export(&frame);
-    let clipboard = clipboard::ClipboardTarget.export(&frame);
-    ExportReport { png, clipboard }
+/// 在工作线程执行一次完整导出（PNG + 按选项决定是否写剪贴板）。
+pub fn export_both(frame: Frame, options: &ExportOptions) -> ExportReport {
+    let png = match &options.save_dir {
+        Some(dir) => png::PngTarget::with_dir(dir.clone()),
+        None => png::PngTarget::default(),
+    };
+    export_with_targets(frame, options, &png, &clipboard::ClipboardTarget)
+}
+
+/// 用指定目标执行导出：`copy_to_clipboard=false` 时不调用剪贴板目标。
+pub fn export_with_targets(
+    frame: Frame,
+    options: &ExportOptions,
+    png: &dyn ExportTarget,
+    clipboard: &dyn ExportTarget,
+) -> ExportReport {
+    let png_result = png.export(&frame);
+    let clipboard_result = if options.copy_to_clipboard {
+        Some(clipboard.export(&frame))
+    } else {
+        None
+    };
+    ExportReport {
+        png: png_result,
+        clipboard: clipboard_result,
+    }
 }

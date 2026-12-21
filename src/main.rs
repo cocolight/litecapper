@@ -3,6 +3,7 @@
 slint::include_modules!();
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -21,8 +22,9 @@ use litecapper::capture::{CaptureBackend, Frame, WindowInfo};
 use litecapper::capture::{hit_test_logical, window_region};
 use litecapper::export::{ExportReport, LatestFrame};
 use litecapper::pin::initial_window_position;
-use litecapper::platform::{self, PlatformEvent, ScrollInput};
+use litecapper::platform::{self, HotkeySpec, KeyRecord, PlatformEvent, ScrollInput};
 use litecapper::region::Selection;
+use litecapper::settings::{self, Settings};
 
 #[cfg(not(windows))]
 use litecapper::capture::UnsupportedBackend;
@@ -54,6 +56,33 @@ fn main() {
     let about_window = AboutWindow::new().expect("创建关于窗口失败");
     about_window.set_app_version(about::project_version().into());
     about_window.set_license_text(about::PROJECT_LICENSE_TEXT.into());
+    let settings_window = SettingsWindow::new().expect("创建设置窗口失败");
+
+    // ---- 用户设置（ROADMAP #12）----
+    let settings_path = settings::default_settings_path();
+    let loaded_settings = match &settings_path {
+        Some(path) => settings::load_from(path),
+        None => settings::SettingsLoad {
+            settings: Settings::default(),
+            warning: Some("无法定位设置文件目录，本次修改不会保存".to_string()),
+        },
+    };
+    let mut startup_warnings: Vec<String> = Vec::new();
+    if let Some(warning) = loaded_settings.warning {
+        startup_warnings.push(warning);
+    }
+    let current_settings: Arc<Mutex<Settings>> =
+        Arc::new(Mutex::new(loaded_settings.settings.clone()));
+    // 平台句柄在托盘与快捷键初始化后写入，供设置窗口切换快捷键使用（仅主线程访问）。
+    let platform_handle: Rc<RefCell<Option<Rc<platform::Platform>>>> = Rc::new(RefCell::new(None));
+    // 开机自启按设置值幂等同步一次，可修正程序路径变化；仅 Windows 支持。
+    if cfg!(windows)
+        && loaded_settings.settings.autostart
+        && let Err(err) = platform::set_autostart(true)
+    {
+        startup_warnings.push(format!("{err}"));
+    }
+
     let epoch = Arc::new(capture_flow::Epoch::default());
     let latest = LatestFrame::default();
     // 区域截图的冻结底图：抓整屏后存入，拖选确认时从这里裁剪，不覆盖 LatestFrame。
@@ -113,6 +142,7 @@ fn main() {
         let latest_ui = latest.clone();
         let frozen_ui = Arc::clone(&frozen);
         let mode_ui = Arc::clone(&overlay_mode);
+        let settings_ui = Arc::clone(&current_settings);
         app.on_capture_region(move || {
             start_region_capture(
                 &weak_app,
@@ -120,6 +150,7 @@ fn main() {
                 &latest_ui,
                 &frozen_ui,
                 &mode_ui,
+                &settings_ui,
                 OverlayMode::Region,
             );
         });
@@ -131,6 +162,7 @@ fn main() {
         let latest_ui = latest.clone();
         let frozen_ui = Arc::clone(&frozen);
         let mode_ui = Arc::clone(&overlay_mode);
+        let settings_ui = Arc::clone(&current_settings);
         app.on_capture_window(move || {
             start_region_capture(
                 &weak_app,
@@ -138,6 +170,7 @@ fn main() {
                 &latest_ui,
                 &frozen_ui,
                 &mode_ui,
+                &settings_ui,
                 OverlayMode::Window,
             );
         });
@@ -149,6 +182,7 @@ fn main() {
         let latest_ui = latest.clone();
         let frozen_ui = Arc::clone(&frozen);
         let mode_ui = Arc::clone(&overlay_mode);
+        let settings_ui = Arc::clone(&current_settings);
         app.on_long_capture(move || {
             start_region_capture(
                 &weak_app,
@@ -156,6 +190,7 @@ fn main() {
                 &latest_ui,
                 &frozen_ui,
                 &mode_ui,
+                &settings_ui,
                 OverlayMode::Long,
             );
         });
@@ -588,6 +623,7 @@ fn main() {
         let weak_editor = editor.as_weak();
         let session_ui = Arc::clone(&annotation_session);
         let export_epoch = Arc::clone(&editor_export_epoch);
+        let settings_ui = Arc::clone(&current_settings);
         editor.on_export_image(move || {
             let Some(editor) = weak_editor.upgrade() else {
                 return;
@@ -601,6 +637,10 @@ fn main() {
                 };
                 (session.base().clone(), session.annotations().to_vec())
             };
+            let export_options = settings_ui
+                .lock()
+                .map(|settings| settings.export_options())
+                .unwrap_or_default();
             editor.set_status("导出中…".into());
             let request = export_epoch.begin();
             let weak_editor_thread = weak_editor.clone();
@@ -608,7 +648,9 @@ fn main() {
             thread::spawn(move || {
                 // 标注合成、PNG 编码与剪贴板写入都在工作线程执行。
                 let message = match annotate::render(&snapshot.0, &snapshot.1) {
-                    Ok(frame) => format_status(litecapper::export::export_both(frame)),
+                    Ok(frame) => {
+                        format_status(litecapper::export::export_both(frame, &export_options))
+                    }
                     Err(err) => format!("{err}"),
                 };
                 let _ = slint::invoke_from_event_loop(move || {
@@ -645,11 +687,12 @@ fn main() {
         });
     }
 
-    // ---- 导出（ROADMAP #4）：把最近一帧写 PNG 并复制到剪贴板 ----
+    // ---- 导出（ROADMAP #4、#12）：把最近一帧写 PNG，按设置决定是否复制到剪贴板 ----
     {
         let weak = app.as_weak();
         let epoch_ui = Arc::clone(&epoch);
         let latest_ui = latest.clone();
+        let settings_ui = Arc::clone(&current_settings);
         app.on_export_image(move || {
             let frame = match latest_ui.get() {
                 Ok(frame) => frame,
@@ -660,6 +703,10 @@ fn main() {
                     return;
                 }
             };
+            let export_options = settings_ui
+                .lock()
+                .map(|settings| settings.export_options())
+                .unwrap_or_default();
             if let Some(app) = weak.upgrade() {
                 app.set_status("导出中…".into());
             }
@@ -670,7 +717,7 @@ fn main() {
 
             thread::spawn(move || {
                 // PNG 编码与剪贴板写入在工作线程执行，不阻塞 UI（ADR-0003/0005）。
-                let report = litecapper::export::export_both(frame);
+                let report = litecapper::export::export_both(frame, &export_options);
                 let _ = slint::invoke_from_event_loop(move || {
                     if !epoch_thread.is_current(request) {
                         return;
@@ -702,39 +749,239 @@ fn main() {
         });
     }
 
+    // ---- 设置窗口（ROADMAP #12）----
+    {
+        let weak_settings = settings_window.as_weak();
+        let settings_state = Arc::clone(&current_settings);
+        app.on_show_settings(move || {
+            let Some(sw) = weak_settings.upgrade() else {
+                return;
+            };
+            let Ok(settings) = settings_state.lock() else {
+                sw.set_status("设置状态异常，请重试".into());
+                return;
+            };
+            let save_dir_text = settings
+                .save_dir
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default();
+            let hotkey_text = settings.hotkey.to_string();
+            let copy_to_clipboard = settings.copy_to_clipboard;
+            let autostart = settings.autostart;
+            let supported = cfg!(windows);
+            drop(settings);
+            sw.set_save_dir(save_dir_text.into());
+            sw.set_hotkey_display(hotkey_text.into());
+            sw.set_copy_to_clipboard(copy_to_clipboard);
+            sw.set_autostart_supported(supported);
+            sw.set_autostart(supported && autostart);
+            sw.set_hotkey_supported(supported);
+            sw.set_recording(false);
+            sw.set_status(
+                if supported {
+                    "".to_string()
+                } else {
+                    "当前平台不支持全局快捷键、开机自启与文件夹选择框，其余设置可正常保存"
+                        .to_string()
+                }
+                .into(),
+            );
+            sw.show().expect("显示设置窗口失败");
+        });
+    }
+
+    {
+        let weak_settings = settings_window.as_weak();
+        settings_window.on_browse_dir(move || {
+            let Some(sw) = weak_settings.upgrade() else {
+                return;
+            };
+            let owner = window_hwnd(sw.window());
+            match platform::pick_folder(owner) {
+                Ok(Some(path)) => {
+                    sw.set_save_dir(path.display().to_string().into());
+                    sw.set_status("已选择保存目录，点「保存」生效".into());
+                }
+                Ok(None) => {}
+                Err(err) => sw.set_status(format!("{err}").into()),
+            }
+        });
+    }
+
+    {
+        let weak_settings = settings_window.as_weak();
+        settings_window.on_start_record(move || {
+            let Some(sw) = weak_settings.upgrade() else {
+                return;
+            };
+            if !cfg!(windows) {
+                sw.set_status("当前平台不支持全局快捷键".into());
+                return;
+            }
+            sw.set_recording(true);
+            sw.set_status("请按下新的快捷键组合（至少含 Ctrl/Alt/Win 之一），按 Esc 取消".into());
+        });
+    }
+
+    {
+        let weak_settings = settings_window.as_weak();
+        settings_window.on_key_recorded(move |text, ctrl, alt, shift, win| {
+            let Some(sw) = weak_settings.upgrade() else {
+                return;
+            };
+            match HotkeySpec::from_key_event(text.as_str(), ctrl, alt, shift, win) {
+                KeyRecord::Hotkey(spec) => {
+                    sw.set_hotkey_display(spec.to_string().into());
+                    sw.set_recording(false);
+                    sw.set_status(format!("已录制 {spec}，点「保存」生效").into());
+                }
+                KeyRecord::Waiting => {
+                    sw.set_status("请继续按下主键（A-Z、0-9、F1-F12）".into());
+                }
+                KeyRecord::Cancel => {
+                    sw.set_recording(false);
+                    sw.set_status("已取消录制".into());
+                }
+                KeyRecord::Rejected(message) => {
+                    sw.set_status(message.into());
+                }
+            }
+        });
+    }
+
+    {
+        let weak_settings = settings_window.as_weak();
+        let weak_app = app.as_weak();
+        let settings_state = Arc::clone(&current_settings);
+        let platform_slot = Rc::clone(&platform_handle);
+        let settings_path_ui = settings_path.clone();
+        settings_window.on_save(move || {
+            let Some(sw) = weak_settings.upgrade() else {
+                return;
+            };
+            let save_dir_text = sw.get_save_dir().trim().to_string();
+            let save_dir = if save_dir_text.is_empty() {
+                None
+            } else {
+                Some(PathBuf::from(save_dir_text))
+            };
+            let hotkey = match HotkeySpec::parse(sw.get_hotkey_display().as_str()) {
+                Ok(spec) => spec,
+                Err(err) => {
+                    sw.set_status(format!("{err}").into());
+                    return;
+                }
+            };
+            sw.set_recording(false);
+            let autostart_requested = cfg!(windows) && sw.get_autostart();
+            let Ok(mut current) = settings_state.lock() else {
+                sw.set_status("设置状态异常，请重试".into());
+                return;
+            };
+            if hotkey != current.hotkey {
+                let handle = platform_slot.borrow().clone();
+                let Some(platform) = handle else {
+                    let message = if cfg!(windows) {
+                        "全局快捷键不可用，无法保存新快捷键"
+                    } else {
+                        "当前平台不支持全局快捷键"
+                    };
+                    sw.set_status(message.into());
+                    return;
+                };
+                if let Err(err) = platform.change_hotkey(&hotkey) {
+                    sw.set_status(format!("{err}").into());
+                    return;
+                }
+                current.hotkey = hotkey;
+            }
+            if autostart_requested != current.autostart {
+                if let Err(err) = platform::set_autostart(autostart_requested) {
+                    sw.set_status(format!("{err}").into());
+                    return;
+                }
+                current.autostart = autostart_requested;
+            }
+            let next = Settings {
+                save_dir,
+                hotkey: current.hotkey,
+                copy_to_clipboard: sw.get_copy_to_clipboard(),
+                autostart: current.autostart,
+            };
+            if let Some(path) = &settings_path_ui
+                && let Err(err) = settings::save_to(path, &next)
+            {
+                // 快捷键与自启已生效，保留内存新值避免界面与实际脱节。
+                sw.set_status(format!("{err}").into());
+                return;
+            }
+            *current = next;
+            let saved_message = if settings_path_ui.is_some() {
+                "设置已保存"
+            } else {
+                "设置已应用（未找到设置文件位置，重启后不会保留）"
+            };
+            sw.set_status(saved_message.into());
+            if let Some(app) = weak_app.upgrade() {
+                app.set_status(saved_message.into());
+            }
+        });
+    }
+
+    {
+        let weak_settings = settings_window.as_weak();
+        settings_window.on_close_requested(move || {
+            if let Some(sw) = weak_settings.upgrade() {
+                sw.set_recording(false);
+                sw.hide().expect("隐藏设置窗口失败");
+            }
+        });
+    }
+
     // ---- 托盘与全局快捷键（ROADMAP #6，仅 Windows）----
+    let initial_hotkey = current_settings
+        .lock()
+        .map(|settings| settings.hotkey)
+        .unwrap_or_default();
     let weak_app_platform = app.as_weak();
     let epoch_platform = Arc::clone(&epoch);
     let latest_platform = latest.clone();
     let frozen_platform = Arc::clone(&frozen);
     let mode_platform = Arc::clone(&overlay_mode);
-    let platform_result = platform::Platform::start(move |event| {
-        let weak_app = weak_app_platform.clone();
-        let epoch = Arc::clone(&epoch_platform);
-        let latest = latest_platform.clone();
-        let frozen = Arc::clone(&frozen_platform);
-        let mode = Arc::clone(&mode_platform);
-        let _ = slint::invoke_from_event_loop(move || match event {
-            PlatformEvent::ShowWindow => {
-                if let Some(app) = weak_app.upgrade() {
-                    show_main_window_front(&app);
+    let settings_platform = Arc::clone(&current_settings);
+    let platform_result = platform::Platform::start(
+        move |event| {
+            let weak_app = weak_app_platform.clone();
+            let epoch = Arc::clone(&epoch_platform);
+            let latest = latest_platform.clone();
+            let frozen = Arc::clone(&frozen_platform);
+            let mode = Arc::clone(&mode_platform);
+            let settings = Arc::clone(&settings_platform);
+            let _ = slint::invoke_from_event_loop(move || match event {
+                PlatformEvent::ShowWindow => {
+                    if let Some(app) = weak_app.upgrade() {
+                        show_main_window_front(&app);
+                    }
                 }
-            }
-            PlatformEvent::CaptureRegion => {
-                start_region_capture(
-                    &weak_app,
-                    &epoch,
-                    &latest,
-                    &frozen,
-                    &mode,
-                    OverlayMode::Region,
-                );
-            }
-            PlatformEvent::Quit => {
-                let _ = slint::quit_event_loop();
-            }
-        });
-    });
+                PlatformEvent::CaptureRegion => {
+                    start_region_capture(
+                        &weak_app,
+                        &epoch,
+                        &latest,
+                        &frozen,
+                        &mode,
+                        &settings,
+                        OverlayMode::Region,
+                    );
+                }
+                PlatformEvent::Quit => {
+                    let _ = slint::quit_event_loop();
+                }
+            });
+        },
+        &initial_hotkey,
+    );
 
     // 字体预热放在平台初始化之后，避免额外线程早于托盘与快捷键创建。
     thread::spawn(annotate::warm_up_font_system);
@@ -742,8 +989,10 @@ fn main() {
     match platform_result {
         Ok(platform) => {
             if let Some(warning) = platform.warning() {
-                app.set_status(warning.to_string().into());
+                startup_warnings.push(warning.to_string());
             }
+            *platform_handle.borrow_mut() = Some(Rc::new(platform));
+            apply_startup_warnings(&app, &startup_warnings);
             // 托盘常驻：主窗口关闭后事件循环继续运行，直到托盘「退出」。
             // 句柄在事件循环结束后随作用域释放。
             app.show().expect("显示主窗口失败");
@@ -751,9 +1000,17 @@ fn main() {
         }
         Err(err) => {
             eprintln!("{err}");
-            app.set_status(format!("{err}").into());
+            startup_warnings.push(format!("{err}"));
+            apply_startup_warnings(&app, &startup_warnings);
             app.run().expect("运行 GUI 失败");
         }
+    }
+}
+
+/// 把启动期警告（配置损坏、平台初始化提示等）合并显示到主窗口状态栏。
+fn apply_startup_warnings(app: &MainWindow, warnings: &[String]) {
+    if !warnings.is_empty() {
+        app.set_status(warnings.join("；").into());
     }
 }
 
@@ -764,6 +1021,7 @@ fn start_region_capture(
     latest: &LatestFrame,
     frozen: &Arc<Mutex<Option<Frame>>>,
     overlay_mode: &Arc<Mutex<OverlayMode>>,
+    settings: &Arc<Mutex<Settings>>,
     mode: OverlayMode,
 ) {
     if let Ok(mut slot) = overlay_mode.lock() {
@@ -783,6 +1041,7 @@ fn start_region_capture(
     let epoch_thread = Arc::clone(epoch);
     let latest_thread = latest.clone();
     let frozen_thread = Arc::clone(frozen);
+    let settings_thread = Arc::clone(settings);
 
     thread::spawn(move || {
         let backend = make_backend();
@@ -827,7 +1086,10 @@ fn start_region_capture(
                         weak_app_thread,
                         epoch_thread,
                         latest_thread,
-                        frozen_thread,
+                        OverlayShared {
+                            frozen: frozen_thread,
+                            settings: settings_thread,
+                        },
                         mode,
                         frame,
                         windows,
@@ -948,16 +1210,23 @@ fn open_pin_window(frame: Frame) -> Result<PinId, String> {
     Ok(id)
 }
 
+/// 选区遮罩共享的底图槽与当前设置；确认选区时分别取冻结帧与导出选项快照。
+struct OverlayShared {
+    frozen: Arc<Mutex<Option<Frame>>>,
+    settings: Arc<Mutex<Settings>>,
+}
+
 /// 新建并显示选区遮罩，绑定本次选区的确认/取消回调。
 fn open_region_overlay(
     weak_app: slint::Weak<MainWindow>,
     epoch: Arc<capture_flow::Epoch>,
     latest: LatestFrame,
-    frozen: Arc<Mutex<Option<Frame>>>,
+    shared: OverlayShared,
     mode: OverlayMode,
     frame: Frame,
     windows: Vec<WindowInfo>,
 ) {
+    let OverlayShared { frozen, settings } = shared;
     let Some(app) = weak_app.upgrade() else {
         return;
     };
@@ -1081,6 +1350,7 @@ fn open_region_overlay(
         let epoch_cb = Arc::clone(&epoch);
         let latest_cb = latest.clone();
         let frozen_cb = Arc::clone(&frozen);
+        let settings_cb = Arc::clone(&settings);
         overlay.on_region_selected(move |x, y, width, height| {
             let (Some(app), Some(overlay)) = (weak_app_cb.upgrade(), weak_overlay.upgrade()) else {
                 return;
@@ -1143,6 +1413,10 @@ fn open_region_overlay(
                 };
                 let center_x = frozen_frame.origin_x + region.x + (region.width / 2) as i32;
                 let center_y = frozen_frame.origin_y + region.y + (region.height / 2) as i32;
+                let export_options = settings_cb
+                    .lock()
+                    .map(|settings| settings.export_options())
+                    .unwrap_or_default();
 
                 let weak_app_thread = weak_app_cb.clone();
                 let epoch_thread = Arc::clone(&epoch_cb);
@@ -1178,7 +1452,10 @@ fn open_region_overlay(
                             } else {
                                 ""
                             };
-                            let report = litecapper::export::export_both(result.frame.clone());
+                            let report = litecapper::export::export_both(
+                                result.frame.clone(),
+                                &export_options,
+                            );
                             latest_thread.set(result.frame);
                             Some(format!(
                                 "长截图完成：{}×{} 物理像素（{} 帧）{suffix} — {}",
@@ -1431,8 +1708,9 @@ fn format_status(report: ExportReport) -> String {
         Err(err) => format!("PNG 失败：{err}"),
     };
     let clipboard = match report.clipboard {
-        Ok(outcome) => format!("已复制到剪贴板：{}", outcome.detail),
-        Err(err) => format!("剪贴板失败：{err}"),
+        Some(Ok(outcome)) => format!("已复制到剪贴板：{}", outcome.detail),
+        Some(Err(err)) => format!("剪贴板失败：{err}"),
+        None => "未复制到剪贴板（已在设置中关闭）".to_string(),
     };
     format!("导出完成 — {png}；{clipboard}")
 }

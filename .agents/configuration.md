@@ -204,3 +204,18 @@ Secret scanning 与代码扫描在私有仓库要付费方案，按需取舍。�
 | `Permission denied: ./scripts/x.sh` | 索引缺可执行位 | 见 §2 文件权限位 |
 | CI 里 `git diff --exit-code` 出现大量行尾改动 | 全局 `autocrlf` 与 `.gitattributes` 冲突 | `git add --renormalize .` 后提交 |
 | 改了 job 名后 PR 一直卡在 "Expected" | required status checks 名称未同步 | 见 §4.2 第 3 步 |
+
+## 9. 用户设置
+
+应用自身的用户设置登记处；字段与默认值的唯一事实源是 `src/settings/mod.rs`（ADR-0010）。
+
+| 项 | 值 |
+|---|---|
+| 文件位置 | `%APPDATA%\litecapper\settings.json`（非 Windows 为 `$XDG_CONFIG_HOME/litecapper/settings.json`，缺省 `$HOME/.config/litecapper/settings.json`） |
+| 格式 | JSON 对象；字段缺省时取默认值，未知字段忽略 |
+| `save_dir` | 字符串或 `null`；空串视为 `null`（使用系统「图片」目录下的 `litecapper`） |
+| `hotkey` | 文本如 `Ctrl+Alt+S`，默认 `Ctrl+Alt+S`；需含 Ctrl/Alt/Win 之一，主键限 A-Z、0-9、F1-F12 |
+| `copy_to_clipboard` | 布尔，默认 `true`；关闭后导出只写 PNG |
+| `autostart` | 布尔，默认 `false`；Windows 写入当前用户注册表 Run 项，非 Windows 仅保存设置值 |
+| 损坏回退 | JSON 无法解析或字段类型非法 → 整份回退默认值并在状态栏提示；仅 `hotkey` 非法 → 回退默认快捷键并提示，其他字段保留 |
+| 写入方式 | 先写 `settings.json.tmp` 再替换，避免半截配置 |

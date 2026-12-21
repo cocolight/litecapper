@@ -39,6 +39,29 @@ pub use input_unsupported::is_window_visible;
 #[cfg(not(windows))]
 pub use input_unsupported::set_window_cloaked;
 
+pub mod hotkey;
+pub use hotkey::{HotkeyError, HotkeyKey, HotkeySpec, KeyRecord};
+
+#[cfg(windows)]
+mod autostart;
+#[cfg(windows)]
+pub use autostart::set_autostart;
+
+#[cfg(not(windows))]
+mod autostart_unsupported;
+#[cfg(not(windows))]
+pub use autostart_unsupported::set_autostart;
+
+#[cfg(windows)]
+mod folder;
+#[cfg(windows)]
+pub use folder::pick_folder;
+
+#[cfg(not(windows))]
+mod folder_unsupported;
+#[cfg(not(windows))]
+pub use folder_unsupported::pick_folder;
+
 /// 主屏工作区（物理像素）：左上角坐标与宽高，不含任务栏等系统占用区域。
 #[cfg(windows)]
 pub fn primary_work_area() -> Option<(i32, i32, u32, u32)> {
@@ -80,10 +103,17 @@ use std::fmt;
 pub const MENU_ID_SHOW: &str = "show";
 /// 托盘菜单项 id：退出。
 pub const MENU_ID_QUIT: &str = "quit";
-/// 默认全局快捷键文案（Windows 实现注册同一组合）。
-pub const HOTKEY_DESCRIPTION: &str = "Ctrl+Alt+S";
+/// 开机自启在注册表 Run 项下的值名。
+pub const AUTOSTART_VALUE_NAME: &str = "Litecapper";
+/// 开机自启注册表路径（当前用户）。
+pub const AUTOSTART_KEY_PATH: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 /// 程序化生成的托盘图标边长（像素）。
 pub const TRAY_ICON_SIZE: u32 = 32;
+
+/// 开机自启命令行：始终给可执行文件路径加引号，避免路径含空格时被拆开。
+pub fn autostart_command(exe_path: &str) -> String {
+    format!("\"{exe_path}\"")
+}
 
 /// 平台层上报的应用动作。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,6 +168,10 @@ pub enum PlatformError {
     InitFailed(String),
     /// 光标移动或滚轮注入失败，含定位上下文。
     ScrollFailed(String),
+    /// 开机自启注册表写入/删除失败。
+    AutostartFailed(String),
+    /// 文件夹选择框打开失败。
+    FolderFailed(String),
 }
 
 impl fmt::Display for PlatformError {
@@ -151,6 +185,8 @@ impl fmt::Display for PlatformError {
             }
             PlatformError::InitFailed(msg) => write!(f, "初始化全局快捷键与托盘失败：{msg}"),
             PlatformError::ScrollFailed(msg) => write!(f, "滚动输入失败：{msg}"),
+            PlatformError::AutostartFailed(msg) => write!(f, "设置开机自启失败：{msg}"),
+            PlatformError::FolderFailed(msg) => write!(f, "打开文件夹选择框失败：{msg}"),
         }
     }
 }

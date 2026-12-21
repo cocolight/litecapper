@@ -28,6 +28,9 @@ impl ExportTarget for PngTarget {
         }
 
         let dir = self.dir_override.clone().unwrap_or_else(naming::export_dir);
+        if dir.as_os_str().is_empty() {
+            return Err(ExportError::PngFailed("未指定保存目录".to_string()));
+        }
         std::fs::create_dir_all(&dir)
             .map_err(|e| ExportError::PngFailed(format!("创建目录 {} 失败：{e}", dir.display())))?;
 
@@ -79,5 +82,22 @@ mod tests {
             PngTarget::default().export(&frame),
             Err(ExportError::InvalidFrame)
         );
+    }
+
+    #[test]
+    fn empty_configured_dir_is_rejected_before_write() {
+        let frame = Frame {
+            width: 2,
+            height: 2,
+            rgba: vec![0; 16],
+            origin_x: 0,
+            origin_y: 0,
+            scale_factor: 1.0,
+        };
+        let target = PngTarget::with_dir(PathBuf::new());
+        assert!(matches!(
+            target.export(&frame),
+            Err(ExportError::PngFailed(message)) if message.contains("未指定保存目录")
+        ));
     }
 }

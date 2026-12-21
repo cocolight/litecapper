@@ -3060,6 +3060,8 @@ dependencies = [
  "global-hotkey",
  "image",
  "raw-window-handle",
+ "serde",
+ "serde_json",
  "slint",
  "slint-build",
  "tiny-skia 0.12.0",

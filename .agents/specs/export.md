@@ -9,33 +9,33 @@
 
 - 维护最近一帧共享槽 `LatestFrame`：初始为空，后写入覆盖先写入。
 - 通过 `ExportTarget` 接缝把帧导出到 PNG 与剪贴板，并汇总为 `ExportReport`。
-- PNG 保存到系统「图片」目录下的 `litecapper` 文件夹，文件名带 UTC 时间戳，同秒冲突追加序号。
-- 剪贴板导出写入与帧等尺寸的 RGBA8 图像；非 Windows 明确返回不支持。
+- PNG 默认保存到系统「图片」目录下的 `litecapper` 文件夹，文件名带 UTC 时间戳，同秒冲突追加序号；`ExportOptions::save_dir` 为 `Some` 时改写到指定目录。
+- 按 `ExportOptions::copy_to_clipboard` 决定是否导出剪贴板：开启时写入与帧等尺寸的 RGBA8 图像，非 Windows 明确返回不支持；关闭时跳过剪贴板目标。
 - 导出前校验帧缓冲一致性，错误类型与文案可直接展示给用户。
 
 ## 非目标
 
-- 不提供自定义保存目录、文件格式（JPEG/WebP 等）或命名模板设置。
+- 不提供多种文件格式（JPEG/WebP 等）或命名模板设置；保存目录只接受单一覆盖目录。
 - 不做导出历史记录、缩略图、打开文件夹或清理旧文件。
 - 不实现剪贴板文本/HTML 写入、重试或队列调度。
-- 不负责工作线程编排与 UI 状态拼接（属于入口接线，不在本模块契约内）。
+- 不负责设置读取/持久化、工作线程编排与 UI 状态拼接（分别属于设置模块与入口接线）。
 - 不实现 Linux/macOS 剪贴板写入。
 
 ## 契约
 
 | 项 | 约定 |
 |---|---|
-| 输入 | `Frame`（RGBA8 物理像素）与 `ExportTarget` 实现；`LatestFrame::set/get` 存取最近帧 |
-| 输出 | `ExportOutcome { target, detail }`：PNG 的 `detail` 为完整保存路径；`ExportReport { png, clipboard }` 分别成功或失败 |
+| 输入 | `Frame`（RGBA8 物理像素）、`ExportOptions { save_dir: Option<PathBuf>, copy_to_clipboard: bool }`（`Default` 为无覆盖目录、开启复制）与 `ExportTarget` 实现；`LatestFrame::set/get` 存取最近帧 |
+| 输出 | `ExportOutcome { target, detail }`：PNG 的 `detail` 为完整保存路径；`ExportReport { png: Result<..>, clipboard: Option<Result<..>> }`，剪贴板关闭时为 `None` |
 | 依赖 | `image`（仅 png feature）编码 PNG；Windows 剪贴板用 `arboard`；Windows 目录解析用系统 Known Folder，失败回退 `%USERPROFILE%/Pictures/litecapper` |
-| 不变式 | 无效帧在编码/写剪贴板前被拒绝；PNG 不覆盖已存在文件（同秒递增 `-2`、`-3`）；某个目标失败不影响另一个目标的结果记录 |
+| 不变式 | 无效帧在编码/写剪贴板前被拒绝；PNG 不覆盖已存在文件（同秒递增 `-2`、`-3`）；某个目标失败不影响另一个目标的结果记录；`copy_to_clipboard=false` 时不调用剪贴板目标；`save_dir` 为空路径在写盘前返回 `PngFailed` |
 
 ## 正常流程
 
 1. 最近一帧写入 `LatestFrame`，导出时克隆读取，不持锁做编码。
-2. `export_both` 依次调用 PNG 目标与剪贴板目标。
-3. PNG 目标创建目录、选择不冲突的路径并编码写盘；剪贴板目标写入图像。
-4. 调用方根据 `ExportReport` 分别展示两个目标的结果。
+2. `export_both(frame, options)` 先导出 PNG：`save_dir` 为 `Some` 时用指定目录，否则取默认 `litecapper` 目录。
+3. `copy_to_clipboard` 开启时再调用剪贴板目标；关闭时 `ExportReport::clipboard` 为 `None`。
+4. 调用方根据 `ExportReport` 分别展示各目标的结果。
 
 ## 边界与异常
 
@@ -43,8 +43,10 @@
 |---|---|
 | 尚无截图 | `LatestFrame::get` 返回 `ExportError::NoFrame`，文案提示先截图 |
 | 帧缓冲不完整 | PNG 与剪贴板导出返回 `ExportError::InvalidFrame` |
+| 指定的保存目录为空路径 | 不创建目录、不写盘，返回 `ExportError::PngFailed` |
 | 目录创建或编码写盘失败 | 返回 `ExportError::PngFailed` 并带具体错误 |
 | 剪贴板不可用或写入失败 | 返回 `ExportError::ClipboardFailed` 并带具体错误 |
+| 关闭默认复制到剪贴板 | 只写 PNG，不调用剪贴板目标 |
 | 系统「图片」目录解析失败或环境变量缺失 | 回退到 `%USERPROFILE%/Pictures` 或当前目录 `Pictures/litecapper` |
 | 非 Windows 平台导出剪贴板 | 返回明确「当前平台未实现剪贴板导出」错误 |
 
@@ -62,9 +64,13 @@
 | AC-8 | 缓冲长度与宽高不匹配的帧交给 PNG 目标 | 在写盘前返回 `InvalidFrame` | `src/export/png.rs::inconsistent_frame_is_rejected_before_write` |
 | AC-9 | Windows 下把 2×2 帧导出 PNG 后回读 | 文件存在且可解码，尺寸与 RGBA 像素与原帧一致 | `tests/export_windows.rs::png_roundtrip_preserves_dimensions_and_pixels` |
 | AC-10 | Windows 下把 2×2 帧写入剪贴板后读回 | 剪贴板图像宽高与原帧一致 | `tests/export_windows.rs::clipboard_roundtrip_preserves_image_dimensions` |
+| AC-11 | `save_dir` 指向自定义临时目录时执行导出 | PNG 文件落入该目录而非默认目录 | `tests/export.rs::configured_save_dir_receives_png_export` |
+| AC-12 | `copy_to_clipboard` 为 false，注入记录调用的假目标 | 剪贴板目标一次也不被调用，`ExportReport::clipboard` 为 `None` | `tests/export.rs::disabled_clipboard_skips_clipboard_target` |
+| AC-13 | `save_dir` 为空路径且帧有效 | 不写盘，返回 `ExportError::PngFailed` | `src/export/png.rs::empty_configured_dir_is_rejected_before_write` |
 
 ## 变更记录
 
 | 日期 | 变更 | 原因 |
 |---|---|---|
 | 2026-12-16 | 升 baseline，初版 | 导出目标与命名/路径契约已稳定 |
+| 2026-12-21 | `export_both` 增加 `ExportOptions`（保存目录覆盖、剪贴板开关）；新增 AC-11～AC-13 | ROADMAP #12 用户设置改动导出行为 |

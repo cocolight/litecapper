@@ -1,9 +1,13 @@
 // 导出的纯逻辑测试：命名、帧槽与错误文案，CI 任意平台可跑。
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use litecapper::capture::Frame;
-use litecapper::export::{ExportError, LatestFrame};
+use litecapper::export::{
+    ExportError, ExportOptions, ExportOutcome, ExportTarget, LatestFrame, export_both,
+    export_with_targets,
+};
 
 fn sample_frame() -> Frame {
     Frame {
@@ -63,4 +67,86 @@ fn export_dir_from_missing_base_falls_back_to_relative_pictures_dir() {
         litecapper::export::naming::export_dir_from(None),
         PathBuf::from("Pictures").join("litecapper")
     );
+}
+
+#[test]
+fn configured_save_dir_receives_png_export() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!(
+        "litecapper-settings-export-{}-{unique}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let options = ExportOptions {
+        save_dir: Some(dir.clone()),
+        copy_to_clipboard: false,
+    };
+    let report = export_both(sample_frame(), &options);
+
+    let outcome = report.png.expect("自定义目录导出应成功");
+    let path = PathBuf::from(&outcome.detail);
+    assert_eq!(path.parent(), Some(dir.as_path()), "PNG 应落入指定目录");
+    assert!(path.exists(), "PNG 文件应落盘");
+    assert!(report.clipboard.is_none(), "关闭复制时不应有剪贴板结果");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 记录调用次数的假导出目标。
+struct CountingTarget {
+    calls: AtomicUsize,
+}
+
+impl CountingTarget {
+    fn new() -> Self {
+        Self {
+            calls: AtomicUsize::new(0),
+        }
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+impl ExportTarget for CountingTarget {
+    fn export(&self, _frame: &Frame) -> Result<ExportOutcome, ExportError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(ExportOutcome {
+            target: "fake".to_string(),
+            detail: "ok".to_string(),
+        })
+    }
+}
+
+#[test]
+fn disabled_clipboard_skips_clipboard_target() {
+    let png = CountingTarget::new();
+    let clipboard = CountingTarget::new();
+    let options = ExportOptions {
+        save_dir: None,
+        copy_to_clipboard: false,
+    };
+
+    let report = export_with_targets(sample_frame(), &options, &png, &clipboard);
+
+    assert!(report.png.is_ok());
+    assert_eq!(png.calls(), 1);
+    assert_eq!(clipboard.calls(), 0, "关闭复制时不应调用剪贴板目标");
+    assert_eq!(report.clipboard, None);
+}
+
+#[test]
+fn enabled_clipboard_calls_clipboard_target() {
+    let png = CountingTarget::new();
+    let clipboard = CountingTarget::new();
+
+    let report = export_with_targets(sample_frame(), &ExportOptions::default(), &png, &clipboard);
+
+    assert_eq!(clipboard.calls(), 1);
+    assert!(report.clipboard.is_some());
 }
