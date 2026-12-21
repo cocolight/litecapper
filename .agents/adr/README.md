@@ -23,3 +23,4 @@
 | [0007](0007-hotkey-tray.md) | 全局快捷键与托盘常驻选型（global-hotkey + tray-icon） | 已接受 |
 | [0008](0008-long-screenshot.md) | 长截图滚动抓帧与拼接方案 | 已接受 |
 | [0009](0009-window-selection-capture.md) | 窗口选择截图采用冻结帧裁剪与边界命中 | 已接受 |
+| [0010](0010-settings-storage-autostart.md) | 用户设置存储、快捷键热替换与开机自启方案 | 已接受 |

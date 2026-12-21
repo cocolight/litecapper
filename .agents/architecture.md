@@ -7,7 +7,7 @@
 
 | 路径 | 用途 |
 |---|---|
-| `src/` | 源码（入口与业务逻辑）；按领域模块组织：`app/`（状态机与流程编排）、`capture/`、`region/`、`annotate/`、`export/`、`pin/`、`platform/`、`stitch/`。`src/lib.rs` 暴露模块供测试使用，`src/main.rs` 只做入口与回调接线 |
+| `src/` | 源码（入口与业务逻辑）；按领域模块组织：`app/`（状态机与流程编排）、`capture/`、`region/`、`annotate/`、`export/`、`pin/`、`platform/`、`settings/`、`stitch/`。`src/lib.rs` 暴露模块供测试使用，`src/main.rs` 只做入口与回调接线 |
 | `src/ui/` | Slint 界面定义（`*.slint`），`build.rs` 在构建期调用 `slint-build` 生成 Rust 绑定（`slint::include_modules!()`） |
 | `tests/` | 测试 |
 | `docs/` | **只放使用者文档**（安装、使用、教程），入口 `docs/README.md`；工程文档不进这里 |
@@ -39,6 +39,7 @@
 | 剪贴板 | `arboard`（仅 `cfg(windows)`），非 Windows 用 stub | 已引入（ROADMAP #4） | ADR-0004 |
 | 全局快捷键 / 托盘 | `global-hotkey` 0.11 + `tray-icon` 0.28（仅 `cfg(windows)`），非 Windows 用 stub | 已引入（ROADMAP #6） | ADR-0007 |
 | 长截图拼接 | `src/stitch/` 行哈希匹配重叠 + 只追底行，Windows 用 `windows-sys` 向选区中心窗口投递滚轮消息 | 已引入（ROADMAP #7） | ADR-0008 |
+| 用户设置存储 | `serde` + `serde_json`，JSON 文件 `%APPDATA%\litecapper\settings.json` | 已引入（ROADMAP #12） | ADR-0010 |
 | 错误处理 | `thiserror`（候选），模块内类型化错误 | 实现错误处理时选定 | 未决策 |
 
 ## 2. 分层与依赖方向
@@ -46,7 +47,7 @@
 - 依赖方向单向：入口 → 业务逻辑 → 基础设施；底层不得反向依赖上层。
 - 纯逻辑与 I/O 分离，便于单元测试（参考示例中把纯函数抽出的做法）。
 - 搭建时把分层 / 依赖方向做成可检查的门禁（按技术栈选型实现，接入 CI），让违规在 PR 阶段暴露。
-- 本项目已定：单进程、单 crate（[ADR-0003](adr/0003-single-process-layered-architecture.md)）。依赖方向 `ui → app → 领域模块（capture / region / annotate / export / pin）→ platform`，领域模块不依赖 Slint 类型或窗口句柄。
+- 本项目已定：单进程、单 crate（[ADR-0003](adr/0003-single-process-layered-architecture.md)）。依赖方向 `ui → app → 领域模块（capture / region / annotate / export / pin / settings）→ platform`，领域模块不依赖 Slint 类型或窗口句柄。
 - 线程模型：主线程只跑 Slint 事件循环；抓屏、PNG 编码、拼接在工作线程执行，结果经通道送回后用 `slint::invoke_from_event_loop` 更新属性。异步回调携带 `epoch` 或请求编号，过期结果丢弃。
 - 抓屏后端只经 `CaptureBackend` trait 访问（[ADR-0004](adr/0004-capture-backend.md)），坐标对外一律物理像素，逻辑/物理换算集中在 `region/`；平台差异用 `#[cfg(...)]` 收在 `platform/` 与 `capture/`。
 - 标注模型与渲染独立于界面（[ADR-0005](adr/0005-annotation-render.md)），预览与导出共用同一渲染器，撤销/重做作用在模型层。
@@ -87,7 +88,8 @@
 | 应用编排 | app | `src/app/`（`capture_flow.rs` / `annotate_flow.rs` / `scroll_flow.rs` / `pin_flow.rs`） | 抓屏、标注、贴图与长截图会话编排：epoch 编号 + 结果绑定，纯逻辑可单测 | 在 UI 回调里直接抓屏或改标注模型；跳过 epoch 让过期结果覆盖最新状态 |
 | 贴图窗口 | pin | `src/pin/`（`PinView` 缩放与初始定位几何）与 `src/app/pin_flow.rs`（`PinManager` 多贴图状态） | 纯逻辑保存每张贴图的共享来源帧、缩放倍率与屏幕内错位位置、按 id 独立操作；初始位置跟随来源帧屏幕原点，区域贴图贴近原选区，UI 只按 id 维护无边框置顶窗口 | 在 Slint 里维护缩放状态或在 UI 回调里复制多份贴图帧 |
 | 标注 | annotate | `src/annotate/`（`Annotation`/`AnnotationModel` + `render` + `tools` + `geometry` + `text`） | 独立数据模型、撤销/重做在模型层、预览与导出共用 `render()`、画布坐标换算纯函数 | 在 Slint 里维护标注模型或自行绘制导出图；把逻辑/物理换算写进回调 |
-| 平台能力 | platform | `src/platform/`（`PlatformEvent` + Windows 实现 + 非 Windows stub + `ScrollInput`） | 平台分支收在 `#[cfg]` 子模块、事件回调不依赖 Slint、纯映射放跨平台函数 | 在 `main.rs` 直接调平台 crate；把平台分支散落到领域模块 |
+| 平台能力 | platform | `src/platform/`（`PlatformEvent` + Windows 实现 + 非 Windows stub + `ScrollInput` + `hotkey.rs` 规格归一化 + `autostart.rs` / `folder.rs`） | 平台分支收在 `#[cfg]` 子模块、事件回调不依赖 Slint、纯映射与快捷键规格放跨平台函数、注册表与对话框经 `windows-sys` | 在 `main.rs` 直接调平台 crate；把平台分支散落到领域模块；在业务代码里拼快捷键字符串或直接写注册表 |
+| 用户设置 | settings | `src/settings/mod.rs`（`Settings` + JSON 读写与回退 + 路径解析） | 字段带默认值的 JSON 配置、缺字段补默认、损坏回退默认并带提示文案、先写临时文件再替换、路径解析纯函数注入环境变量 | 在 UI 回调里直接读写配置文件或把默认值散落多处 |
 | 长截图拼接 | stitch | `src/stitch/`（`Stitcher` + `find_scroll_offset` + `stitch_frames`） | 行哈希找相邻帧重叠、只追底行去重、错误类型化、纯函数可测 | 在 UI 线程做全帧比较或拼接；把重叠判定写进回调 |
 | 抓屏后端接入 | capture | `src/capture/`（`CaptureBackend` trait + `Frame` + `XcapBackend` + `window.rs` 窗口命中/裁剪） | trait 定义后端接缝、平台实现收在 `#[cfg]` 子模块、`Frame` 统一 RGBA8 物理像素、窗口边界与命中用纯函数 | 在业务代码里直接调 `xcap`；把平台分支散落到领域模块 |
 | 选区与坐标换算 | region | `src/region/geometry.rs`（`Selection` / `Region` / `logical_to_physical`） | 纯函数做反向拖动归一化、DPI 换算与反向换算、越界裁剪、零面积拒绝；UI 只传逻辑像素 | 在 Slint 或回调里临时算逻辑/物理换算；把拖选归一化散落到 main.rs |

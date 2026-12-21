@@ -141,7 +141,7 @@ litecapper — 用 Rust + Slint 写的轻量截图工具（桌面端）。
 | 能力 | 唯一入口 |
 |---|---|
 | 身份与权限判定 | 不适用：纯本地桌面工具，无账号体系；屏幕捕获权限由操作系统（如 macOS 录屏授权、Linux xdg-desktop-portal）管理 |
-| 入参校验 | 选区坐标校验经 `src/region/geometry.rs` 的 `Selection::to_region`（归一化、DPI 换算、越界裁剪、零面积拒绝），UI 接线不自行换算 |
+| 入参校验 | 选区坐标校验经 `src/region/geometry.rs` 的 `Selection::to_region`（归一化、DPI 换算、越界裁剪、零面积拒绝），UI 接线不自行换算；设置项经 `src/settings/mod.rs` 与 `src/platform/hotkey.rs` 校验与回退 |
 | 错误文案与状态码 | 尚无错误码表；面向用户的错误提示统一经主窗口 `status` 属性（`src/ui/main.slint`）呈现 |
 
 ## 8. 单一事实源坐标
@@ -154,7 +154,7 @@ litecapper — 用 Rust + Slint 写的轻量截图工具（桌面端）。
 |---|---|
 | 模块行为契约（应然） | `.agents/specs/<module>.md` |
 | 模块实际行为（实然） | 源码与测试 |
-| 配置项 / 设置键 | 暂无配置项（引入用户设置时在此登记定义处） |
+| 配置项 / 设置键 | `src/settings/mod.rs` 的 `Settings` 字段与默认值（文件位置与键名登记见 `.agents/configuration.md`「用户设置」） |
 | 外部接口契约 | 暂无（纯本地应用，不调用外部服务） |
 | 数据结构与存储 | 截图帧只在内存（`src/export/mod.rs` 的 `LatestFrame`）；导出的 PNG 落盘目录与命名规则见 `src/export/naming.rs` |
 | 关键算法或业务规则 | 选区几何与逻辑/物理像素换算在 `src/region/geometry.rs`（`Selection` / `Region`）；其余已定选型见 `.agents/adr/0003`/`0004`/`0005` |

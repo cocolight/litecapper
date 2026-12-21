@@ -1,6 +1,8 @@
 // 平台模块的纯逻辑测试：菜单事件映射、托盘图标与错误文案（CI 任意平台可跑）。
 
+use litecapper::platform::autostart_command;
 use litecapper::platform::event_from_menu_id;
+use litecapper::platform::hotkey::{HotkeySpec, global_hotkey_text};
 use litecapper::platform::tray_icon_rgba;
 
 use litecapper::platform::PlatformError;
@@ -41,4 +43,33 @@ fn platform_error_messages_are_user_facing() {
     assert!(init.contains("快捷键被占用"));
     let scroll = PlatformError::ScrollFailed("光标不可用".to_string()).to_string();
     assert!(scroll.contains("光标不可用"));
+    let autostart = PlatformError::AutostartFailed("拒绝访问".to_string()).to_string();
+    assert!(autostart.contains("开机自启"));
+    assert!(autostart.contains("拒绝访问"));
+    let folder = PlatformError::FolderFailed("对话框不可用".to_string()).to_string();
+    assert!(folder.contains("文件夹选择框"));
+}
+
+#[test]
+fn hotkey_spec_maps_to_global_hotkey_text() {
+    let spec = HotkeySpec::parse("Ctrl+Alt+S").expect("默认快捷键应可解析");
+    assert_eq!(global_hotkey_text(&spec), "Ctrl+Alt+KeyS");
+
+    let spec = HotkeySpec::parse("Win+Shift+F2").expect("含 Win 与功能键应可解析");
+    assert_eq!(global_hotkey_text(&spec), "Shift+Super+F2");
+
+    let spec = HotkeySpec::parse("Ctrl+7").expect("数字键应可解析");
+    assert_eq!(global_hotkey_text(&spec), "Ctrl+Digit7");
+}
+
+#[test]
+fn autostart_command_quotes_exe_path() {
+    assert_eq!(
+        autostart_command("C:\\Program Files\\litecapper\\litecapper.exe"),
+        "\"C:\\Program Files\\litecapper\\litecapper.exe\""
+    );
+    assert_eq!(
+        autostart_command("C:\\litecapper.exe"),
+        "\"C:\\litecapper.exe\""
+    );
 }

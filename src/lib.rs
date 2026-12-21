@@ -7,4 +7,5 @@ pub mod export;
 pub mod pin;
 pub mod platform;
 pub mod region;
+pub mod settings;
 pub mod stitch;
