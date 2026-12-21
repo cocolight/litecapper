@@ -39,6 +39,41 @@ pub use input_unsupported::is_window_visible;
 #[cfg(not(windows))]
 pub use input_unsupported::set_window_cloaked;
 
+/// 主屏工作区（物理像素）：左上角坐标与宽高，不含任务栏等系统占用区域。
+#[cfg(windows)]
+pub fn primary_work_area() -> Option<(i32, i32, u32, u32)> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::HiDpi;
+    use windows_sys::Win32::UI::WindowsAndMessaging;
+
+    // 未声明 DPI 感知的进程（如纯逻辑测试）会让系统返回逻辑像素；统一先请求按显示器感知。
+    unsafe {
+        let _ =
+            HiDpi::SetProcessDpiAwarenessContext(HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    let mut rect: RECT = unsafe { std::mem::zeroed() };
+    if unsafe {
+        WindowsAndMessaging::SystemParametersInfoW(
+            WindowsAndMessaging::SPI_GETWORKAREA,
+            0,
+            (&mut rect as *mut RECT).cast(),
+            0,
+        )
+    } == 0
+    {
+        return None;
+    }
+    let width = (rect.right - rect.left).max(0) as u32;
+    let height = (rect.bottom - rect.top).max(0) as u32;
+    Some((rect.left, rect.top, width, height))
+}
+
+/// 非 Windows 平台不提供主屏工作区。
+#[cfg(not(windows))]
+pub fn primary_work_area() -> Option<(i32, i32, u32, u32)> {
+    None
+}
+
 use std::fmt;
 
 /// 托盘菜单项 id：显示主窗口。
