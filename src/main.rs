@@ -1614,15 +1614,22 @@ fn show_main_window_front(app: &MainWindow) {
 }
 
 /// 取 Slint 窗口的 Win32 HWND；非 Windows 或取不到时返回 None。
-#[cfg(windows)]
 fn window_hwnd(window: &slint::Window) -> Option<isize> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-    let slint_handle = window.window_handle();
-    let handle = slint_handle.window_handle().ok()?;
-    match handle.as_raw() {
-        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
-        _ => None,
+        let slint_handle = window.window_handle();
+        let handle = slint_handle.window_handle().ok()?;
+        match handle.as_raw() {
+            RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
+            _ => None,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        None
     }
 }
 
