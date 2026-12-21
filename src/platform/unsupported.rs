@@ -12,4 +12,9 @@ impl Platform {
     ) -> Result<Self, PlatformError> {
         Err(PlatformError::Unsupported)
     }
+
+    /// 非 Windows 平台启动失败，无警告。
+    pub fn warning(&self) -> Option<&str> {
+        None
+    }
 }

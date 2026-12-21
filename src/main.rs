@@ -47,9 +47,6 @@ impl ScrollDriver for PlatformScrollDriver {
 }
 
 fn main() {
-    // 后台预热字体系统，避免首次文字/序号标注等待系统字体发现。
-    thread::spawn(annotate::warm_up_font_system);
-
     let app = MainWindow::new().expect("创建窗口失败");
     let editor = AnnotationEditor::new().expect("创建标注窗口失败");
     let about_window = AboutWindow::new().expect("创建关于窗口失败");
@@ -674,14 +671,21 @@ fn main() {
         });
     });
 
+    // 字体预热放在平台初始化之后，避免额外线程早于托盘与快捷键创建。
+    thread::spawn(annotate::warm_up_font_system);
+
     match platform_result {
-        Ok(_platform) => {
+        Ok(platform) => {
+            if let Some(warning) = platform.warning() {
+                app.set_status(warning.to_string().into());
+            }
             // 托盘常驻：主窗口关闭后事件循环继续运行，直到托盘「退出」。
             // 句柄在事件循环结束后随作用域释放。
             app.show().expect("显示主窗口失败");
             let _ = slint::run_event_loop_until_quit();
         }
         Err(err) => {
+            eprintln!("{err}");
             app.set_status(format!("{err}").into());
             app.run().expect("运行 GUI 失败");
         }
