@@ -2,4 +2,5 @@
 pub mod about;
 pub mod annotate_flow;
 pub mod capture_flow;
+pub mod pin_flow;
 pub mod scroll_flow;

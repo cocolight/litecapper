@@ -14,11 +14,13 @@ use litecapper::annotate;
 use litecapper::app::about;
 use litecapper::app::annotate_flow::AnnotationSession;
 use litecapper::app::capture_flow::{self, RegionAction};
+use litecapper::app::pin_flow::{PinError, PinId, PinManager};
 use litecapper::app::scroll_flow::{self, LongCaptureError, LongCaptureOptions, ScrollDriver};
 use litecapper::capture::{CaptureBackend, Frame, WindowInfo};
 
 use litecapper::capture::{hit_test_logical, window_region};
 use litecapper::export::{ExportReport, LatestFrame};
+use litecapper::pin::initial_window_position;
 use litecapper::platform::{self, PlatformEvent, ScrollInput};
 use litecapper::region::Selection;
 
@@ -200,6 +202,32 @@ fn main() {
             editor.show().expect("显示标注窗口失败");
             editor.set_display_scale(editor.window().scale_factor());
             app.set_status("标注窗口已打开".into());
+        });
+    }
+
+    // ---- 贴图（ROADMAP #11）：把最近截图置顶显示 ----
+    {
+        let weak = app.as_weak();
+        let latest_ui = latest.clone();
+        app.on_pin(move || {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            if latest_ui.is_empty() {
+                app.set_status("尚无截图可贴图：请先截图或区域截图".into());
+                return;
+            }
+            let frame = match latest_ui.get() {
+                Ok(frame) => frame,
+                Err(err) => {
+                    app.set_status(format!("贴图失败：{err}").into());
+                    return;
+                }
+            };
+            match open_pin_window(frame) {
+                Ok(_) => app.set_status("已生成贴图".into()),
+                Err(err) => app.set_status(format!("贴图失败：{err}").into()),
+            }
         });
     }
 
@@ -519,6 +547,43 @@ fn main() {
         });
     }
 
+    // ---- 贴图（ROADMAP #11）：把当前标注结果以贴图显示 ----
+    {
+        let weak_editor = editor.as_weak();
+        let session_ui = Arc::clone(&annotation_session);
+        editor.on_pin_requested(move || {
+            let Some(editor) = weak_editor.upgrade() else {
+                return;
+            };
+            let snapshot = {
+                let Ok(guard) = session_ui.lock() else {
+                    return;
+                };
+                let Some(session) = guard.as_ref() else {
+                    return;
+                };
+                (session.base().clone(), session.annotations().to_vec())
+            };
+            editor.set_status("贴图中…".into());
+            let weak_editor_thread = weak_editor.clone();
+            thread::spawn(move || {
+                let result = annotate::render(&snapshot.0, &snapshot.1);
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(editor) = weak_editor_thread.upgrade() else {
+                        return;
+                    };
+                    match result {
+                        Ok(frame) => match open_pin_window(frame) {
+                            Ok(_) => editor.set_status("已贴图标注结果".into()),
+                            Err(err) => editor.set_status(format!("贴图失败：{err}").into()),
+                        },
+                        Err(err) => editor.set_status(format!("{err}").into()),
+                    }
+                });
+            });
+        });
+    }
+
     {
         let weak_editor = editor.as_weak();
         let session_ui = Arc::clone(&annotation_session);
@@ -779,6 +844,108 @@ fn start_region_capture(
 thread_local! {
     /// 当前活动的选区遮罩。每次选区新建 Slint 窗口，首次映射前预渲染首帧，避免复用隐藏窗口先闪黑再重绘。
     static ACTIVE_OVERLAY: RefCell<Option<Rc<RegionOverlay>>> = const { RefCell::new(None) };
+}
+
+struct PinWindowEntry {
+    id: PinId,
+    _window: PinWindow,
+}
+
+#[derive(Default)]
+struct PinRegistry {
+    manager: PinManager,
+    windows: Vec<PinWindowEntry>,
+}
+
+thread_local! {
+    /// 当前所有贴图窗口与缩放状态（仅 UI 线程访问）；关闭后从列表移除并释放窗口。
+    static PIN_REGISTRY: RefCell<PinRegistry> = RefCell::new(PinRegistry::default());
+}
+
+/// 在 UI 线程按来源帧创建一张贴图窗口并登记；多张贴图各自独立。
+fn open_pin_window(frame: Frame) -> Result<PinId, String> {
+    let (record, cascade_index) = PIN_REGISTRY
+        .with(|registry| {
+            let mut registry = registry.borrow_mut();
+            let cascade_index = registry.windows.len();
+            let record = registry.manager.add(frame)?;
+            Ok::<_, PinError>((record, cascade_index))
+        })
+        .map_err(|err| err.to_string())?;
+    let id = record.id();
+    let initial_size = record.view().window_size();
+    let pin = match PinWindow::new() {
+        Ok(pin) => pin,
+        Err(err) => {
+            PIN_REGISTRY.with(|registry| {
+                registry.borrow_mut().manager.remove(id);
+            });
+            return Err(format!("创建贴图窗口失败：{err}"));
+        }
+    };
+    pin.set_pin_image(frame_to_image(record.frame()));
+    let initial_width = (initial_size.0.round() as u32).max(1);
+    let initial_height = (initial_size.1.round() as u32).max(1);
+    pin.window()
+        .set_size(slint::PhysicalSize::new(initial_width, initial_height));
+    let work_area = platform::primary_work_area().unwrap_or((
+        0,
+        0,
+        record.frame().width,
+        record.frame().height,
+    ));
+    let anchor = (record.frame().origin_x, record.frame().origin_y);
+    let (x, y) = initial_window_position(
+        work_area,
+        (initial_width, initial_height),
+        cascade_index,
+        anchor,
+    );
+    pin.window()
+        .set_position(slint::PhysicalPosition::new(x, y));
+
+    let weak_window = pin.as_weak();
+    pin.on_close_requested(move || {
+        let Some(window) = weak_window.upgrade() else {
+            return;
+        };
+        let _ = window.hide();
+        PIN_REGISTRY.with(|registry| {
+            let mut registry = registry.borrow_mut();
+            registry.manager.remove(id);
+            registry.windows.retain(|entry| entry.id != id);
+        });
+    });
+
+    let weak_window = pin.as_weak();
+    pin.on_zoom_requested(move |delta_y| {
+        let Some(window) = weak_window.upgrade() else {
+            return;
+        };
+        let size =
+            PIN_REGISTRY.with(|registry| registry.borrow_mut().manager.apply_wheel(id, delta_y));
+        if let Some((width, height)) = size {
+            // 只调整窗口尺寸、保持左上角固定，避免同时移动窗口与改尺寸造成抖动。
+            window.window().set_size(slint::PhysicalSize::new(
+                width.round().max(1.0) as u32,
+                height.round().max(1.0) as u32,
+            ));
+        }
+    });
+
+    if let Err(err) = pin.show() {
+        PIN_REGISTRY.with(|registry| {
+            registry.borrow_mut().manager.remove(id);
+        });
+        return Err(format!("显示贴图窗口失败：{err}"));
+    }
+    PIN_REGISTRY.with(|registry| {
+        registry
+            .borrow_mut()
+            .windows
+            .push(PinWindowEntry { id, _window: pin });
+    });
+    Ok(id)
 }
 
 /// 新建并显示选区遮罩，绑定本次选区的确认/取消回调。

@@ -7,7 +7,7 @@
 
 | 路径 | 用途 |
 |---|---|
-| `src/` | 源码（入口与业务逻辑）；按领域模块组织：`app/`（状态机与流程编排）、`capture/`、`region/`、`annotate/`、`export/`、`platform/`、`stitch/`。`src/lib.rs` 暴露模块供测试使用，`src/main.rs` 只做入口与回调接线 |
+| `src/` | 源码（入口与业务逻辑）；按领域模块组织：`app/`（状态机与流程编排）、`capture/`、`region/`、`annotate/`、`export/`、`pin/`、`platform/`、`stitch/`。`src/lib.rs` 暴露模块供测试使用，`src/main.rs` 只做入口与回调接线 |
 | `src/ui/` | Slint 界面定义（`*.slint`），`build.rs` 在构建期调用 `slint-build` 生成 Rust 绑定（`slint::include_modules!()`） |
 | `tests/` | 测试 |
 | `docs/` | **只放使用者文档**（安装、使用、教程），入口 `docs/README.md`；工程文档不进这里 |
@@ -46,7 +46,7 @@
 - 依赖方向单向：入口 → 业务逻辑 → 基础设施；底层不得反向依赖上层。
 - 纯逻辑与 I/O 分离，便于单元测试（参考示例中把纯函数抽出的做法）。
 - 搭建时把分层 / 依赖方向做成可检查的门禁（按技术栈选型实现，接入 CI），让违规在 PR 阶段暴露。
-- 本项目已定：单进程、单 crate（[ADR-0003](adr/0003-single-process-layered-architecture.md)）。依赖方向 `ui → app → 领域模块（capture / region / annotate / export）→ platform`，领域模块不依赖 Slint 类型或窗口句柄。
+- 本项目已定：单进程、单 crate（[ADR-0003](adr/0003-single-process-layered-architecture.md)）。依赖方向 `ui → app → 领域模块（capture / region / annotate / export / pin）→ platform`，领域模块不依赖 Slint 类型或窗口句柄。
 - 线程模型：主线程只跑 Slint 事件循环；抓屏、PNG 编码、拼接在工作线程执行，结果经通道送回后用 `slint::invoke_from_event_loop` 更新属性。异步回调携带 `epoch` 或请求编号，过期结果丢弃。
 - 抓屏后端只经 `CaptureBackend` trait 访问（[ADR-0004](adr/0004-capture-backend.md)），坐标对外一律物理像素，逻辑/物理换算集中在 `region/`；平台差异用 `#[cfg(...)]` 收在 `platform/` 与 `capture/`。
 - 标注模型与渲染独立于界面（[ADR-0005](adr/0005-annotation-render.md)），预览与导出共用同一渲染器，撤销/重做作用在模型层。
@@ -84,7 +84,8 @@
 |---|---|---|---|---|
 | 入口与界面接线 | main | `src/main/`（当前为单文件 `src/main.rs`）与 `src/ui/main.slint` | 创建 `MainWindow`、用 `as_weak` 注册回调、经 `status` 属性回报结果 | 每个功能都另起一个 `Window` 或自己建一套回调接线 |
 | 库入口 | lib | `src/lib.rs` | 暴露领域模块供二进制与集成测试使用，`main.rs` 只做入口与接线 | 把业务逻辑写进 `main.rs` 导致测试无法引用 |
-| 应用编排 | app | `src/app/`（`capture_flow.rs` / `annotate_flow.rs` / `scroll_flow.rs`） | 抓屏、标注与长截图会话编排：epoch 编号 + 结果绑定，纯逻辑可单测 | 在 UI 回调里直接抓屏或改标注模型；跳过 epoch 让过期结果覆盖最新状态 |
+| 应用编排 | app | `src/app/`（`capture_flow.rs` / `annotate_flow.rs` / `scroll_flow.rs` / `pin_flow.rs`） | 抓屏、标注、贴图与长截图会话编排：epoch 编号 + 结果绑定，纯逻辑可单测 | 在 UI 回调里直接抓屏或改标注模型；跳过 epoch 让过期结果覆盖最新状态 |
+| 贴图窗口 | pin | `src/pin/`（`PinView` 缩放与初始定位几何）与 `src/app/pin_flow.rs`（`PinManager` 多贴图状态） | 纯逻辑保存每张贴图的共享来源帧、缩放倍率与屏幕内错位位置、按 id 独立操作；初始位置跟随来源帧屏幕原点，区域贴图贴近原选区，UI 只按 id 维护无边框置顶窗口 | 在 Slint 里维护缩放状态或在 UI 回调里复制多份贴图帧 |
 | 标注 | annotate | `src/annotate/`（`Annotation`/`AnnotationModel` + `render` + `tools` + `geometry` + `text`） | 独立数据模型、撤销/重做在模型层、预览与导出共用 `render()`、画布坐标换算纯函数 | 在 Slint 里维护标注模型或自行绘制导出图；把逻辑/物理换算写进回调 |
 | 平台能力 | platform | `src/platform/`（`PlatformEvent` + Windows 实现 + 非 Windows stub + `ScrollInput`） | 平台分支收在 `#[cfg]` 子模块、事件回调不依赖 Slint、纯映射放跨平台函数 | 在 `main.rs` 直接调平台 crate；把平台分支散落到领域模块 |
 | 长截图拼接 | stitch | `src/stitch/`（`Stitcher` + `find_scroll_offset` + `stitch_frames`） | 行哈希找相邻帧重叠、只追底行去重、错误类型化、纯函数可测 | 在 UI 线程做全帧比较或拼接；把重叠判定写进回调 |

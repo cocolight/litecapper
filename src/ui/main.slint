@@ -4,7 +4,7 @@ export component MainWindow inherits Window {
     title: "Litecapper";
     // 显式尺寸：不写时 Slint 按布局最小尺寸建窗，Windows 高 DPI 下会小到裁切内容。
     width: 360px;
-    height: 400px;
+    height: 440px;
 
     in-out property <string> status: "就绪";
     // UI 只负责发出「要截图」的请求，截图逻辑在 Rust 侧（见 src/main.rs）。
@@ -13,6 +13,7 @@ export component MainWindow inherits Window {
     callback capture-window();
     callback long-capture();
     callback annotate();
+    callback pin();
     callback export-image();
     callback show-about();
 
@@ -60,6 +61,10 @@ export component MainWindow inherits Window {
         Button {
             text: "标注";
             clicked => { root.annotate(); }
+        }
+        Button {
+            text: "贴图";
+            clicked => { root.pin(); }
         }
         Button {
             text: "导出";
@@ -165,6 +170,7 @@ export component AnnotationEditor inherits Window {
     callback delete-selected();
     callback undo();
     callback redo();
+    callback pin-requested();
     callback export-image();
     callback close-requested();
 
@@ -295,6 +301,10 @@ export component AnnotationEditor inherits Window {
                 text: "重做";
                 enabled: root.can-redo;
                 clicked => { root.redo(); }
+            }
+            Button {
+                text: "贴图";
+                clicked => { root.pin-requested(); }
             }
             Button {
                 text: "导出";
@@ -476,6 +486,10 @@ export component RegionOverlay inherits Window {
     in-out property <length> highlight-w;
     in-out property <length> highlight-h;
     in-out property <string> highlight-title: "";
+    // 新建遮罩窗口在首次鼠标移动前，底层指针位置可能仍是默认 (0,0)；
+    // 用 pointer-seen 等待首个真实移动事件，避免把选区起点错误落到屏幕左上角。
+    in-out property <bool> pointer-seen: false;
+    in-out property <bool> pending-start: false;
 
     forward-focus: key-handler;
     key-handler := FocusScope {
@@ -489,31 +503,55 @@ export component RegionOverlay inherits Window {
 
         TouchArea {
             pointer-event(event) => {
+                if (event.kind == PointerEventKind.move) {
+                    root.pointer-seen = true;
+                }
                 if (root.window-mode) {
                     if (event.kind == PointerEventKind.move) {
                         root.pointer-moved(self.mouse-x, self.mouse-y);
                     } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
-                        root.pointer-moved(self.mouse-x, self.mouse-y);
+                        if (root.pointer-seen) {
+                            root.pointer-moved(self.mouse-x, self.mouse-y);
+                        }
                     } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
-                        root.window-clicked(self.mouse-x, self.mouse-y);
+                        if (root.pointer-seen) {
+                            root.window-clicked(self.mouse-x, self.mouse-y);
+                        }
                     }
                 } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
-                    root.sel-x = self.mouse-x;
-                    root.sel-y = self.mouse-y;
-                    root.sel-w = 0px;
-                    root.sel-h = 0px;
-                    root.selecting = true;
-                } else if (event.kind == PointerEventKind.move && root.selecting) {
-                    root.sel-w = abs(self.mouse-x - root.sel-x);
-                    root.sel-h = abs(self.mouse-y - root.sel-y);
-                } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.selecting) {
-                    root.selecting = false;
-                    root.region-selected(
-                        min(root.sel-x, self.mouse-x),
-                        min(root.sel-y, self.mouse-y),
-                        root.sel-w,
-                        root.sel-h,
-                    );
+                    if (root.pointer-seen) {
+                        root.sel-x = self.mouse-x;
+                        root.sel-y = self.mouse-y;
+                        root.sel-w = 0px;
+                        root.sel-h = 0px;
+                        root.selecting = true;
+                    } else {
+                        // 首次按下坐标不可信：等首个移动事件带回真实位置后再起选。
+                        root.pending-start = true;
+                    }
+                } else if (event.kind == PointerEventKind.move) {
+                    if (root.pending-start) {
+                        root.pending-start = false;
+                        root.sel-x = self.mouse-x;
+                        root.sel-y = self.mouse-y;
+                        root.sel-w = 0px;
+                        root.sel-h = 0px;
+                        root.selecting = true;
+                    } else if (root.selecting) {
+                        root.sel-w = abs(self.mouse-x - root.sel-x);
+                        root.sel-h = abs(self.mouse-y - root.sel-y);
+                    }
+                } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                    root.pending-start = false;
+                    if (root.selecting) {
+                        root.selecting = false;
+                        root.region-selected(
+                            min(root.sel-x, self.mouse-x),
+                            min(root.sel-y, self.mouse-y),
+                            root.sel-w,
+                            root.sel-h,
+                        );
+                    }
                 }
             }
         }
@@ -570,5 +608,62 @@ export component RegionOverlay inherits Window {
         font-size: 16px;
         horizontal-alignment: center;
         wrap: word-wrap;
+    }
+}
+
+// 贴图窗口：无边框置顶显示来源帧；整窗拖动、滚轮缩放、右上角关闭。
+export component PinWindow inherits Window {
+    title: "Litecapper 贴图";
+    no-frame: true;
+    always-on-top: true;
+    background: #000000;
+
+    in property <image> pin-image;
+    callback zoom-requested(float);
+    callback close-requested();
+
+    Image {
+        source: root.pin-image;
+        width: root.width;
+        height: root.height;
+        image-fit: fill;
+    }
+
+    // 整窗拖动；子 TouchArea 只处理滚轮缩放，不阻挡拖动。
+    WindowMoveArea {
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            scroll-event(event) => {
+                root.zoom-requested(event.delta-y / 1px);
+                return accept;
+            }
+        }
+    }
+
+    // 右上角关闭按钮，悬停时高亮。
+    close-area := TouchArea {
+        x: root.width - 24px;
+        y: 4px;
+        width: 20px;
+        height: 20px;
+        clicked => { root.close-requested(); }
+
+        Rectangle {
+            width: parent.width;
+            height: parent.height;
+            border-radius: 10px;
+            background: close-area.has-hover ? #e81123 : rgba(0, 0, 0, 0.55);
+
+            Text {
+                text: "×";
+                width: parent.width;
+                height: parent.height;
+                color: #ffffff;
+                font-size: 16px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
     }
 }
