@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use litecapper::capture::Frame;
 use litecapper::export::{
-    ExportError, ExportOptions, ExportOutcome, ExportTarget, LatestFrame, export_both,
-    export_with_targets,
+    ExportError, ExportOptions, ExportOutcome, ExportTarget, LatestFrame, copy_only_with,
+    export_both, export_with_targets, save_png_only, save_png_only_with,
 };
 
 fn sample_frame() -> Frame {
@@ -149,4 +149,49 @@ fn enabled_clipboard_calls_clipboard_target() {
 
     assert_eq!(clipboard.calls(), 1);
     assert!(report.clipboard.is_some());
+}
+
+#[test]
+fn copy_only_with_invokes_given_clipboard_target_once() {
+    let clipboard = CountingTarget::new();
+
+    let outcome = copy_only_with(&sample_frame(), &clipboard).expect("仅复制应成功");
+
+    assert_eq!(clipboard.calls(), 1, "仅复制只应调用剪贴板目标");
+    assert_eq!(outcome.target, "fake");
+}
+
+#[test]
+fn save_png_only_with_invokes_given_png_target_once() {
+    let png = CountingTarget::new();
+
+    let outcome = save_png_only_with(&sample_frame(), &png).expect("仅保存应成功");
+
+    assert_eq!(png.calls(), 1, "仅保存只应调用 PNG 目标");
+    assert_eq!(outcome.target, "fake");
+}
+
+#[test]
+fn save_png_only_writes_png_even_when_options_enable_copy() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!(
+        "litecapper-save-only-{}-{unique}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let options = ExportOptions {
+        save_dir: Some(dir.clone()),
+        copy_to_clipboard: true,
+    };
+
+    let outcome = save_png_only(sample_frame(), &options).expect("仅保存应写出 PNG");
+
+    assert_eq!(outcome.target, "PNG", "仅保存不应返回剪贴板目标结果");
+    let path = PathBuf::from(&outcome.detail);
+    assert_eq!(path.parent(), Some(dir.as_path()));
+    assert!(path.exists(), "仅保存应实际落盘");
+    let _ = std::fs::remove_dir_all(&dir);
 }

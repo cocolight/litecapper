@@ -37,7 +37,7 @@
 | 标注渲染 | `tiny-skia` 0.12.0，独立数据模型 + CPU 光栅化 | 已引入（ROADMAP #5） | ADR-0005 |
 | 文字标注 | `cosmic-text` 0.19，系统字体发现 + 排版 + 字形光栅化 | 已引入（ROADMAP #5） | ADR-0006 |
 | 剪贴板 | `arboard`（仅 `cfg(windows)`），非 Windows 用 stub | 已引入（ROADMAP #4） | ADR-0004 |
-| 全局快捷键 / 托盘 | `global-hotkey` 0.11 + `tray-icon` 0.28（仅 `cfg(windows)`），非 Windows 用 stub | 已引入（ROADMAP #6） | ADR-0007 |
+| 全局快捷键 / 托盘 | `global-hotkey` 0.11 + `windows-sys` 原生 Win32 托盘（仅 `cfg(windows)`），非 Windows 用 stub | 已引入（ROADMAP #6） | ADR-0007、ADR-0011 |
 | 长截图拼接 | `src/stitch/` 行哈希匹配重叠 + 只追底行，Windows 用 `windows-sys` 向选区中心窗口投递滚轮消息 | 已引入（ROADMAP #7） | ADR-0008 |
 | 用户设置存储 | `serde` + `serde_json`，JSON 文件 `%APPDATA%\litecapper\settings.json` | 已引入（ROADMAP #12） | ADR-0010 |
 | 错误处理 | `thiserror`（候选），模块内类型化错误 | 实现错误处理时选定 | 未决策 |
@@ -88,7 +88,7 @@
 | 应用编排 | app | `src/app/`（`capture_flow.rs` / `annotate_flow.rs` / `scroll_flow.rs` / `pin_flow.rs`） | 抓屏、标注、贴图与长截图会话编排：epoch 编号 + 结果绑定，纯逻辑可单测 | 在 UI 回调里直接抓屏或改标注模型；跳过 epoch 让过期结果覆盖最新状态 |
 | 贴图窗口 | pin | `src/pin/`（`PinView` 缩放与初始定位几何）与 `src/app/pin_flow.rs`（`PinManager` 多贴图状态） | 纯逻辑保存每张贴图的共享来源帧、缩放倍率与屏幕内错位位置、按 id 独立操作；初始位置跟随来源帧屏幕原点，区域贴图贴近原选区，UI 只按 id 维护无边框置顶窗口 | 在 Slint 里维护缩放状态或在 UI 回调里复制多份贴图帧 |
 | 标注 | annotate | `src/annotate/`（`Annotation`/`AnnotationModel` + `render` + `tools` + `geometry` + `text`） | 独立数据模型、撤销/重做在模型层、预览与导出共用 `render()`、画布坐标换算纯函数 | 在 Slint 里维护标注模型或自行绘制导出图；把逻辑/物理换算写进回调 |
-| 平台能力 | platform | `src/platform/`（`PlatformEvent` + Windows 实现 + 非 Windows stub + `ScrollInput` + `hotkey.rs` 规格归一化 + `autostart.rs` / `folder.rs`） | 平台分支收在 `#[cfg]` 子模块、事件回调不依赖 Slint、纯映射与快捷键规格放跨平台函数、注册表与对话框经 `windows-sys` | 在 `main.rs` 直接调平台 crate；把平台分支散落到领域模块；在业务代码里拼快捷键字符串或直接写注册表 |
+| 平台能力 | platform | `src/platform/`（`PlatformEvent` + Windows 实现 + 非 Windows stub + `tray.rs` 原生托盘 + `ScrollInput` + `hotkey.rs` 规格归一化 + `autostart.rs` / `folder.rs`） | 平台分支收在 `#[cfg]` 子模块、事件回调不依赖 Slint、纯映射与快捷键规格放跨平台函数、托盘窗口与菜单封装在 `tray.rs`、注册表与对话框经 `windows-sys` | 在 `main.rs` 直接调平台 crate；把平台分支散落到领域模块；在业务代码里拼快捷键字符串或直接写注册表；再引入吞掉注册失败的托盘封装 |
 | 用户设置 | settings | `src/settings/mod.rs`（`Settings` + JSON 读写与回退 + 路径解析） | 字段带默认值的 JSON 配置、缺字段补默认、损坏回退默认并带提示文案、先写临时文件再替换、路径解析纯函数注入环境变量 | 在 UI 回调里直接读写配置文件或把默认值散落多处 |
 | 长截图拼接 | stitch | `src/stitch/`（`Stitcher` + `find_scroll_offset` + `stitch_frames`） | 行哈希找相邻帧重叠、只追底行去重、错误类型化、纯函数可测 | 在 UI 线程做全帧比较或拼接；把重叠判定写进回调 |
 | 抓屏后端接入 | capture | `src/capture/`（`CaptureBackend` trait + `Frame` + `XcapBackend` + `window.rs` 窗口命中/裁剪） | trait 定义后端接缝、平台实现收在 `#[cfg]` 子模块、`Frame` 统一 RGBA8 物理像素、窗口边界与命中用纯函数 | 在业务代码里直接调 `xcap`；把平台分支散落到领域模块 |

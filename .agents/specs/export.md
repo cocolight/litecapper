@@ -9,6 +9,7 @@
 
 - 维护最近一帧共享槽 `LatestFrame`：初始为空，后写入覆盖先写入。
 - 通过 `ExportTarget` 接缝把帧导出到 PNG 与剪贴板，并汇总为 `ExportReport`。
+- 提供独立的 `copy_only`（只写剪贴板）与 `save_png_only`（只写 PNG）入口，供标注工作台分别执行「复制」「保存」，不触发另一目标。
 - PNG 默认保存到系统「图片」目录下的 `litecapper` 文件夹，文件名带 UTC 时间戳，同秒冲突追加序号；`ExportOptions::save_dir` 为 `Some` 时改写到指定目录。
 - 按 `ExportOptions::copy_to_clipboard` 决定是否导出剪贴板：开启时写入与帧等尺寸的 RGBA8 图像，非 Windows 明确返回不支持；关闭时跳过剪贴板目标。
 - 导出前校验帧缓冲一致性，错误类型与文案可直接展示给用户。
@@ -25,8 +26,8 @@
 
 | 项 | 约定 |
 |---|---|
-| 输入 | `Frame`（RGBA8 物理像素）、`ExportOptions { save_dir: Option<PathBuf>, copy_to_clipboard: bool }`（`Default` 为无覆盖目录、开启复制）与 `ExportTarget` 实现；`LatestFrame::set/get` 存取最近帧 |
-| 输出 | `ExportOutcome { target, detail }`：PNG 的 `detail` 为完整保存路径；`ExportReport { png: Result<..>, clipboard: Option<Result<..>> }`，剪贴板关闭时为 `None` |
+| 输入 | `Frame`（RGBA8 物理像素）、`ExportOptions { save_dir: Option<PathBuf>, copy_to_clipboard: bool }`（`Default` 为无覆盖目录、开启复制）与 `ExportTarget` 实现；`LatestFrame::set/get` 存取最近帧；单目标入口只使用对应目标 |
+| 输出 | `ExportOutcome { target, detail }`：PNG 的 `detail` 为完整保存路径；`ExportReport { png: Result<..>, clipboard: Option<Result<..>> }`，剪贴板关闭时为 `None`；单目标入口返回对应目标的 `Result<ExportOutcome, ExportError>` |
 | 依赖 | `image`（仅 png feature）编码 PNG；Windows 剪贴板用 `arboard`；Windows 目录解析用系统 Known Folder，失败回退 `%USERPROFILE%/Pictures/litecapper` |
 | 不变式 | 无效帧在编码/写剪贴板前被拒绝；PNG 不覆盖已存在文件（同秒递增 `-2`、`-3`）；某个目标失败不影响另一个目标的结果记录；`copy_to_clipboard=false` 时不调用剪贴板目标；`save_dir` 为空路径在写盘前返回 `PngFailed` |
 
@@ -36,6 +37,7 @@
 2. `export_both(frame, options)` 先导出 PNG：`save_dir` 为 `Some` 时用指定目录，否则取默认 `litecapper` 目录。
 3. `copy_to_clipboard` 开启时再调用剪贴板目标；关闭时 `ExportReport::clipboard` 为 `None`。
 4. 调用方根据 `ExportReport` 分别展示各目标的结果。
+5. 只要剪贴板时调用 `copy_only`，只调用剪贴板目标；只保存 PNG 时调用 `save_png_only`，只调用 PNG 目标并忽略 `copy_to_clipboard`。组合导出与设置开关语义不变。
 
 ## 边界与异常
 
@@ -67,6 +69,9 @@
 | AC-11 | `save_dir` 指向自定义临时目录时执行导出 | PNG 文件落入该目录而非默认目录 | `tests/export.rs::configured_save_dir_receives_png_export` |
 | AC-12 | `copy_to_clipboard` 为 false，注入记录调用的假目标 | 剪贴板目标一次也不被调用，`ExportReport::clipboard` 为 `None` | `tests/export.rs::disabled_clipboard_skips_clipboard_target` |
 | AC-13 | `save_dir` 为空路径且帧有效 | 不写盘，返回 `ExportError::PngFailed` | `src/export/png.rs::empty_configured_dir_is_rejected_before_write` |
+| AC-14 | 注入记录调用的假剪贴板目标执行 `copy_only_with` | 剪贴板目标被调用一次并返回其结果 | `tests/export.rs::copy_only_with_invokes_given_clipboard_target_once` |
+| AC-15 | 注入记录调用的假 PNG 目标执行 `save_png_only_with` | PNG 目标被调用一次并返回其结果 | `tests/export.rs::save_png_only_with_invokes_given_png_target_once` |
+| AC-16 | 选项中开启复制到剪贴板，执行 `save_png_only` 写入临时目录 | 只返回 PNG 结果且文件实际落盘 | `tests/export.rs::save_png_only_writes_png_even_when_options_enable_copy` |
 
 ## 变更记录
 
@@ -74,3 +79,4 @@
 |---|---|---|
 | 2026-12-16 | 升 baseline，初版 | 导出目标与命名/路径契约已稳定 |
 | 2026-12-21 | `export_both` 增加 `ExportOptions`（保存目录覆盖、剪贴板开关）；新增 AC-11～AC-13 | ROADMAP #12 用户设置改动导出行为 |
+| 2026-12-21 | 新增仅复制、仅保存 PNG 的单目标入口；新增 AC-14、AC-15 | ROADMAP #14 标注工作台需要独立的复制与保存动作 |

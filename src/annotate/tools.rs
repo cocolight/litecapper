@@ -1,7 +1,6 @@
 // 标注工具注册表（ADR-0003 决策 5）：登记 id、名称、拖动构造与命中测试。
 
-use super::model::{Annotation, Point};
-use super::{DEFAULT_FONT_SIZE, DEFAULT_STROKE_WIDTH, NUMBER_RADIUS};
+use super::model::{Annotation, AnnotationStyle, Point};
 
 /// 已注册的标注工具。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -66,11 +65,21 @@ impl ToolKind {
 
     /// 由拖动起止点构造标注；文字、序号靠点击定位，选择工具不构造标注。
     pub fn build_from_drag(self, start: Point, end: Point) -> Option<Annotation> {
+        self.build_from_drag_with_style(start, end, AnnotationStyle::default())
+    }
+
+    /// 按当前会话样式由拖动构造标注；文字、序号、选择不构造。
+    pub fn build_from_drag_with_style(
+        self,
+        start: Point,
+        end: Point,
+        style: AnnotationStyle,
+    ) -> Option<Annotation> {
         match self {
-            ToolKind::Rect => Annotation::rect_from_drag(start, end),
-            ToolKind::Arrow => Annotation::arrow_from_drag(start, end),
-            ToolKind::Mosaic => Annotation::mosaic_from_drag(start, end),
-            ToolKind::Blur => Annotation::blur_from_drag(start, end),
+            ToolKind::Rect => Annotation::rect_from_drag_with_style(start, end, style),
+            ToolKind::Arrow => Annotation::arrow_from_drag_with_style(start, end, style),
+            ToolKind::Mosaic => Annotation::mosaic_from_drag_with_style(start, end, style),
+            ToolKind::Blur => Annotation::blur_from_drag_with_style(start, end, style),
             ToolKind::Text | ToolKind::Number | ToolKind::Select => None,
         }
     }
@@ -119,27 +128,33 @@ fn hit_test_annotation(annotation: &Annotation, point: Point) -> bool {
             y,
             width,
             height,
+            ..
         }
         | Annotation::Mosaic {
             x,
             y,
             width,
             height,
+            ..
         }
         | Annotation::Blur {
             x,
             y,
             width,
             height,
+            ..
         } => point_in_rect(point, *x, *y, *width, *height),
-        Annotation::Arrow { from, to } => {
-            distance_to_segment(point, *from, *to) <= DEFAULT_STROKE_WIDTH
-        }
-        Annotation::Text { x, y, .. } => {
-            (point.x - x).abs() <= DEFAULT_FONT_SIZE && (point.y - y).abs() <= DEFAULT_FONT_SIZE
-        }
-        Annotation::Number { x, y, .. } => {
-            ((point.x - x).powi(2) + (point.y - y).powi(2)).sqrt() <= NUMBER_RADIUS
+        Annotation::Arrow {
+            from,
+            to,
+            stroke_width,
+            ..
+        } => distance_to_segment(point, *from, *to) <= stroke_width.max(4.0),
+        Annotation::Text {
+            x, y, font_size, ..
+        } => (point.x - x).abs() <= *font_size && (point.y - y).abs() <= *font_size,
+        Annotation::Number { x, y, radius, .. } => {
+            ((point.x - x).powi(2) + (point.y - y).powi(2)).sqrt() <= *radius
         }
     }
 }
