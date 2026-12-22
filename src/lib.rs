@@ -4,6 +4,7 @@ pub mod annotate;
 pub mod app;
 pub mod capture;
 pub mod export;
+pub mod picker;
 pub mod pin;
 pub mod platform;
 pub mod region;

@@ -24,11 +24,11 @@ serde_json = "1"
 xcap = "0.10.1"
 arboard = "3.7"
 global-hotkey = "0.11"
-tray-icon = "0.28"
 # 长截图自动滚动：向选区中心窗口投递滚轮消息，以及取主窗口 HWND 置前显示（ROADMAP #7）；
 # 遮罩窗口显示前用 DWM cloak 遮蔽，首帧渲染后再解除，避免露出黑底首帧。
 # 用户设置（ROADMAP #12）：文件夹选择框与开机自启注册表读写。
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Dwm", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Com", "Win32_System_Registry", "Win32_UI_HiDpi"] }
+# 原生托盘：隐藏窗口、Shell_NotifyIcon、GDI 图标与弹出菜单。
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_UI_HiDpi"] }
 raw-window-handle = "0.6"
 
 [build-dependencies]

@@ -105,10 +105,54 @@ pub struct ExportReport {
 /// 在工作线程执行一次完整导出（PNG + 按选项决定是否写剪贴板）。
 pub fn export_both(frame: Frame, options: &ExportOptions) -> ExportReport {
     let png = match &options.save_dir {
+        Some(dir) if is_default_save_dir(dir) => png::PngTarget::with_default_dir(dir.clone()),
         Some(dir) => png::PngTarget::with_dir(dir.clone()),
         None => png::PngTarget::default(),
     };
     export_with_targets(frame, options, &png, &clipboard::ClipboardTarget)
+}
+
+/// 只把一帧写入剪贴板，不保存 PNG；供标注工作台的「复制」使用。
+pub fn copy_only(frame: Frame) -> Result<ExportOutcome, ExportError> {
+    copy_only_with(&frame, &clipboard::ClipboardTarget)
+}
+
+/// 使用指定剪贴板目标完成仅复制，便于测试不触碰系统剪贴板的调用边界。
+pub fn copy_only_with(
+    frame: &Frame,
+    clipboard: &dyn ExportTarget,
+) -> Result<ExportOutcome, ExportError> {
+    clipboard.export(frame)
+}
+
+/// 只把一帧保存为 PNG，不写剪贴板；供标注工作台的「保存」使用。
+pub fn save_png_only(frame: Frame, options: &ExportOptions) -> Result<ExportOutcome, ExportError> {
+    let png = match &options.save_dir {
+        Some(dir) if is_default_save_dir(dir) => png::PngTarget::with_default_dir(dir.clone()),
+        Some(dir) => png::PngTarget::with_dir(dir.clone()),
+        None => png::PngTarget::default(),
+    };
+    save_png_only_with(&frame, &png)
+}
+
+/// 只有实际使用系统默认图片目录时才允许默认目录后备；用户自定义目录失败必须明确报告。
+fn is_default_save_dir(dir: &std::path::Path) -> bool {
+    let default = naming::export_dir();
+    if cfg!(windows) {
+        dir.as_os_str()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&default.as_os_str().to_string_lossy())
+    } else {
+        dir == default
+    }
+}
+
+/// 使用指定 PNG 目标完成仅保存，便于测试不写真实文件。
+pub fn save_png_only_with(
+    frame: &Frame,
+    png: &dyn ExportTarget,
+) -> Result<ExportOutcome, ExportError> {
+    png.export(frame)
 }
 
 /// 用指定目标执行导出：`copy_to_clipboard=false` 时不调用剪贴板目标。

@@ -3,6 +3,7 @@
 
 pub mod geometry;
 
-pub use geometry::{Region, RegionError, Selection};
-
-pub use geometry::logical_to_physical;
+pub use geometry::{
+    Region, RegionError, ResizeHandle, Selection, logical_to_physical, logical_to_pixel_index,
+    move_region, resize_region,
+};

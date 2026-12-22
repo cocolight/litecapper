@@ -9,12 +9,15 @@ pub mod text;
 pub mod tools;
 
 pub use geometry::{clamp_point, normalize_drag, view_to_image, view_to_image_clamped};
-pub use model::{Annotation, AnnotationModel, Color, Point};
+pub use model::{
+    Annotation, AnnotationModel, AnnotationStyle, COLOR_PALETTE, Color, Point, SizeLevel,
+    palette_color,
+};
 pub use model::{
     DEFAULT_BLUR_RADIUS, DEFAULT_FONT_SIZE, DEFAULT_MOSAIC_BLOCK, DEFAULT_STROKE_WIDTH,
     NUMBER_FONT_SIZE, NUMBER_RADIUS,
 };
-pub use render::render;
+pub use render::{render, render_in_region};
 pub use text::warm_up_font_system;
 pub use tools::ToolKind;
 

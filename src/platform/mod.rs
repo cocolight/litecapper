@@ -5,6 +5,8 @@
 mod windows;
 #[cfg(windows)]
 pub use windows::Platform;
+#[cfg(windows)]
+mod tray;
 
 #[cfg(not(windows))]
 mod unsupported;
@@ -101,8 +103,37 @@ use std::fmt;
 
 /// 托盘菜单项 id：显示主窗口。
 pub const MENU_ID_SHOW: &str = "show";
+/// 托盘菜单项 id：打开设置。
+pub const MENU_ID_SETTINGS: &str = "settings";
+/// 托盘菜单项 id：打开关于。
+pub const MENU_ID_ABOUT: &str = "about";
 /// 托盘菜单项 id：退出。
 pub const MENU_ID_QUIT: &str = "quit";
+/// 托盘右键菜单的一项；顺序即显示顺序。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrayMenuEntry {
+    pub id: &'static str,
+    pub label: &'static str,
+}
+/// 托盘右键菜单：显示主界面、设置、关于、退出。
+pub const TRAY_MENU: [TrayMenuEntry; 4] = [
+    TrayMenuEntry {
+        id: MENU_ID_SHOW,
+        label: "显示主界面",
+    },
+    TrayMenuEntry {
+        id: MENU_ID_SETTINGS,
+        label: "设置",
+    },
+    TrayMenuEntry {
+        id: MENU_ID_ABOUT,
+        label: "关于",
+    },
+    TrayMenuEntry {
+        id: MENU_ID_QUIT,
+        label: "退出",
+    },
+];
 /// 开机自启在注册表 Run 项下的值名。
 pub const AUTOSTART_VALUE_NAME: &str = "Litecapper";
 /// 开机自启注册表路径（当前用户）。
@@ -120,6 +151,10 @@ pub fn autostart_command(exe_path: &str) -> String {
 pub enum PlatformEvent {
     /// 显示并恢复主窗口（托盘左键或菜单「显示主窗口」）。
     ShowWindow,
+    /// 显示并置前设置窗口（托盘菜单「设置」）。
+    ShowSettings,
+    /// 显示并置前关于窗口（托盘菜单「关于」）。
+    ShowAbout,
     /// 进入区域截图（全局快捷键）。
     CaptureRegion,
     /// 退出进程（托盘菜单「退出」）。
@@ -130,6 +165,8 @@ pub enum PlatformEvent {
 pub fn event_from_menu_id(id: &str) -> Option<PlatformEvent> {
     match id {
         MENU_ID_SHOW => Some(PlatformEvent::ShowWindow),
+        MENU_ID_SETTINGS => Some(PlatformEvent::ShowSettings),
+        MENU_ID_ABOUT => Some(PlatformEvent::ShowAbout),
         MENU_ID_QUIT => Some(PlatformEvent::Quit),
         _ => None,
     }

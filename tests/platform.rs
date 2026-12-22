@@ -8,9 +8,12 @@ use litecapper::platform::tray_icon_rgba;
 use litecapper::platform::PlatformError;
 use litecapper::platform::PlatformEvent;
 
+use litecapper::platform::MENU_ID_ABOUT;
 use litecapper::platform::MENU_ID_QUIT;
+use litecapper::platform::MENU_ID_SETTINGS;
 use litecapper::platform::MENU_ID_SHOW;
 use litecapper::platform::TRAY_ICON_SIZE;
+use litecapper::platform::TRAY_MENU;
 
 #[test]
 fn menu_ids_map_to_expected_platform_events() {
@@ -18,8 +21,34 @@ fn menu_ids_map_to_expected_platform_events() {
         event_from_menu_id(MENU_ID_SHOW),
         Some(PlatformEvent::ShowWindow)
     );
+    assert_eq!(
+        event_from_menu_id(MENU_ID_SETTINGS),
+        Some(PlatformEvent::ShowSettings)
+    );
+    assert_eq!(
+        event_from_menu_id(MENU_ID_ABOUT),
+        Some(PlatformEvent::ShowAbout)
+    );
     assert_eq!(event_from_menu_id(MENU_ID_QUIT), Some(PlatformEvent::Quit));
     assert_eq!(event_from_menu_id("unknown"), None);
+}
+
+#[test]
+fn tray_menu_has_requested_items_in_order() {
+    let labels: Vec<&str> = TRAY_MENU.iter().map(|entry| entry.label).collect();
+    assert_eq!(labels, ["显示主界面", "设置", "关于", "退出"]);
+    let ids: Vec<&str> = TRAY_MENU.iter().map(|entry| entry.id).collect();
+    assert_eq!(
+        ids,
+        [MENU_ID_SHOW, MENU_ID_SETTINGS, MENU_ID_ABOUT, MENU_ID_QUIT]
+    );
+    for entry in TRAY_MENU {
+        assert!(
+            event_from_menu_id(entry.id).is_some(),
+            "{} 应映射到平台事件",
+            entry.label
+        );
+    }
 }
 
 #[test]

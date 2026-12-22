@@ -81,6 +81,153 @@ pub fn logical_to_physical(value: f32, scale_factor: f32) -> i32 {
     (value * scale).round() as i32
 }
 
+/// 把逻辑坐标定位到真实覆盖的物理像素索引。
+///
+/// 像素 `i` 覆盖物理区间 `[i, i + 1)`，所以取色与命中必须向下取整；
+/// 结果夹在有效范围内，`extent == 0` 或坐标非有限时返回 `None`。
+pub fn logical_to_pixel_index(value: f32, scale_factor: f32, extent: u32) -> Option<u32> {
+    if extent == 0 || !value.is_finite() {
+        return None;
+    }
+    let scale = if scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    let physical = (value * scale).floor();
+    Some(physical.clamp(0.0, (extent - 1) as f32) as u32)
+}
+
+/// 选区八个可拖动的方向。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResizeHandle {
+    NorthWest,
+    North,
+    NorthEast,
+    East,
+    SouthEast,
+    South,
+    SouthWest,
+    West,
+}
+
+impl ResizeHandle {
+    /// 是否移动左边界。
+    pub fn moves_left(self) -> bool {
+        matches!(self, Self::West | Self::NorthWest | Self::SouthWest)
+    }
+
+    /// 是否移动右边界。
+    pub fn moves_right(self) -> bool {
+        matches!(self, Self::East | Self::NorthEast | Self::SouthEast)
+    }
+
+    /// 是否移动上边界。
+    pub fn moves_top(self) -> bool {
+        matches!(self, Self::North | Self::NorthWest | Self::NorthEast)
+    }
+
+    /// 是否移动下边界。
+    pub fn moves_bottom(self) -> bool {
+        matches!(self, Self::South | Self::SouthWest | Self::SouthEast)
+    }
+}
+
+/// 拖动一个手柄得到新的物理像素选区。
+///
+/// 对边固定不动；指针越过对边时钉在最小尺寸处，不翻转。最小尺寸用物理像素表达，
+/// 因而这里直接返回 `Region`，`Selection` 仅用于遮罩显示。
+pub fn resize_region(
+    original: Region,
+    handle: ResizeHandle,
+    pointer_logical: (f32, f32),
+    scale_factor: f32,
+    viewport_physical: (u32, u32),
+    min_size: (u32, u32),
+) -> Region {
+    let vw = viewport_physical.0.min(i32::MAX as u32) as i32;
+    let vh = viewport_physical.1.min(i32::MAX as u32) as i32;
+    if vw == 0 || vh == 0 {
+        return original;
+    }
+    let min_w = min_size.0.max(1).min(vw as u32) as i32;
+    let min_h = min_size.1.max(1).min(vh as u32) as i32;
+    let (mut left, mut right) = axis_bounds(original.x, original.width, vw, min_w);
+    let (mut top, mut bottom) = axis_bounds(original.y, original.height, vh, min_h);
+    if !pointer_logical.0.is_finite() || !pointer_logical.1.is_finite() {
+        return Region {
+            x: left,
+            y: top,
+            width: (right - left) as u32,
+            height: (bottom - top) as u32,
+        };
+    }
+
+    let px = logical_to_physical(pointer_logical.0, scale_factor).clamp(0, vw);
+    let py = logical_to_physical(pointer_logical.1, scale_factor).clamp(0, vh);
+    if handle.moves_left() {
+        left = px.min(right - min_w);
+    }
+    if handle.moves_right() {
+        right = px.max(left + min_w).min(vw);
+    }
+    if handle.moves_top() {
+        top = py.min(bottom - min_h);
+    }
+    if handle.moves_bottom() {
+        bottom = py.max(top + min_h).min(vh);
+    }
+    Region {
+        x: left,
+        y: top,
+        width: (right - left) as u32,
+        height: (bottom - top) as u32,
+    }
+}
+
+fn axis_bounds(start: i32, length: u32, extent: i32, min: i32) -> (i32, i32) {
+    let extent_i64 = i64::from(extent);
+    let span = i64::from(length);
+    let mut lo = i64::from(start).clamp(0, extent_i64);
+    let mut hi = (i64::from(start) + span).clamp(0, extent_i64);
+    let min = i64::from(min);
+    if hi - lo < min {
+        hi = (lo + min).min(extent_i64);
+        lo = (hi - min).max(0);
+    }
+    (lo as i32, hi as i32)
+}
+
+/// 整体移动选区的逻辑指针增量；返回保持宽高的物理像素区域并夹在主屏内。
+///
+/// 位移始终相对按下时累计一次换算与取整，不逐帧相加，避免分数 DPI 下漂移。
+pub fn move_region(
+    original: Region,
+    pointer_delta_logical: (f32, f32),
+    scale_factor: f32,
+    viewport_physical: (u32, u32),
+) -> Region {
+    if !pointer_delta_logical.0.is_finite()
+        || !pointer_delta_logical.1.is_finite()
+        || viewport_physical.0 == 0
+        || viewport_physical.1 == 0
+    {
+        return original;
+    }
+    let vw = viewport_physical.0.min(i32::MAX as u32) as i32;
+    let vh = viewport_physical.1.min(i32::MAX as u32) as i32;
+    let max_x = (vw.saturating_sub(original.width.min(i32::MAX as u32) as i32)).max(0);
+    let max_y = (vh.saturating_sub(original.height.min(i32::MAX as u32) as i32)).max(0);
+    let dx = logical_to_physical(pointer_delta_logical.0, scale_factor);
+    let dy = logical_to_physical(pointer_delta_logical.1, scale_factor);
+    Region {
+        x: original.x.saturating_add(dx).clamp(0, max_x),
+        y: original.y.saturating_add(dy).clamp(0, max_y),
+        width: original.width,
+        height: original.height,
+    }
+}
+
 /// 显示器局部坐标的物理像素选区，用于从冻结帧裁剪（`Frame::crop`）及 `CaptureBackend::capture_region`。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Region {
