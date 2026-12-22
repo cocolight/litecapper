@@ -38,6 +38,115 @@ pub const NUMBER_RADIUS: f32 = 18.0;
 /// 序号徽章字号（底图像素）。
 pub const NUMBER_FONT_SIZE: f32 = 24.0;
 
+/// 工具栏提供的前景色，顺序即界面色板顺序。
+pub const COLOR_PALETTE: [Color; 6] = [
+    Color::rgb(255, 59, 48),
+    Color::rgb(255, 204, 0),
+    Color::rgb(52, 199, 89),
+    Color::rgb(10, 132, 255),
+    Color::rgb(255, 255, 255),
+    Color::rgb(17, 24, 39),
+];
+
+/// 工具栏色板索引转颜色；越界返回 `None`。
+pub fn palette_color(index: i32) -> Option<Color> {
+    usize::try_from(index)
+        .ok()
+        .and_then(|index| COLOR_PALETTE.get(index))
+        .copied()
+}
+
+/// 新标注的尺寸档位。具体物理值由标注域决定，界面只传档位。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SizeLevel {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl SizeLevel {
+    /// 工具栏档位索引（0 小、1 中、2 大）转尺寸档；越界返回 `None`。
+    pub fn from_index(index: i32) -> Option<Self> {
+        match index {
+            0 => Some(Self::Small),
+            1 => Some(Self::Medium),
+            2 => Some(Self::Large),
+            _ => None,
+        }
+    }
+
+    /// 描边宽度（底图像素）。
+    pub fn stroke_width(self) -> f32 {
+        match self {
+            Self::Small => 2.0,
+            Self::Medium => DEFAULT_STROKE_WIDTH,
+            Self::Large => 7.0,
+        }
+    }
+
+    /// 文字字号（底图像素）。
+    pub fn font_size(self) -> f32 {
+        match self {
+            Self::Small => 24.0,
+            Self::Medium => DEFAULT_FONT_SIZE,
+            Self::Large => 44.0,
+        }
+    }
+
+    /// 马赛克块边长（底图像素）。
+    pub fn mosaic_block(self) -> u32 {
+        match self {
+            Self::Small => 8,
+            Self::Medium => DEFAULT_MOSAIC_BLOCK,
+            Self::Large => 20,
+        }
+    }
+
+    /// 模糊盒式半径（底图像素）。
+    pub fn blur_radius(self) -> u32 {
+        match self {
+            Self::Small => 5,
+            Self::Medium => DEFAULT_BLUR_RADIUS,
+            Self::Large => 14,
+        }
+    }
+
+    /// 序号徽章半径（底图像素）。
+    pub fn number_radius(self) -> f32 {
+        match self {
+            Self::Small => 14.0,
+            Self::Medium => NUMBER_RADIUS,
+            Self::Large => 24.0,
+        }
+    }
+
+    /// 序号徽章字号（底图像素）。
+    pub fn number_font_size(self) -> f32 {
+        match self {
+            Self::Small => 18.0,
+            Self::Medium => NUMBER_FONT_SIZE,
+            Self::Large => 30.0,
+        }
+    }
+}
+
+/// 当前会话为新标注采用的样式。已有标注保留构造时写入的样式。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AnnotationStyle {
+    pub color: Color,
+    pub size: SizeLevel,
+}
+
+impl Default for AnnotationStyle {
+    fn default() -> Self {
+        Self {
+            color: DEFAULT_COLOR,
+            size: SizeLevel::Medium,
+        }
+    }
+}
+
 /// 一条标注。坐标与尺寸均为底图物理像素，矩形宽高非负；序号坐标为徽章圆心。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Annotation {
@@ -46,50 +155,80 @@ pub enum Annotation {
         y: f32,
         width: f32,
         height: f32,
+        color: Color,
+        stroke_width: f32,
     },
     Arrow {
         from: Point,
         to: Point,
+        color: Color,
+        stroke_width: f32,
     },
     Text {
         x: f32,
         y: f32,
         content: String,
         font_size: f32,
+        color: Color,
     },
     Mosaic {
         x: f32,
         y: f32,
         width: f32,
         height: f32,
+        block_size: u32,
     },
     Blur {
         x: f32,
         y: f32,
         width: f32,
         height: f32,
+        radius: u32,
     },
     Number {
         x: f32,
         y: f32,
         number: u32,
+        color: Color,
+        radius: f32,
+        font_size: f32,
     },
 }
 
 impl Annotation {
     /// 由拖动起止点构造矩形；面积为 0 时返回 `None`。
     pub fn rect_from_drag(start: Point, end: Point) -> Option<Self> {
+        Self::rect_from_drag_with_style(start, end, AnnotationStyle::default())
+    }
+
+    /// 按指定样式构造矩形；面积为 0 时返回 `None`。
+    pub fn rect_from_drag_with_style(
+        start: Point,
+        end: Point,
+        style: AnnotationStyle,
+    ) -> Option<Self> {
         let (x, y, width, height) = drag_rect(start, end)?;
         Some(Annotation::Rect {
             x,
             y,
             width,
             height,
+            color: style.color,
+            stroke_width: style.size.stroke_width(),
         })
     }
 
     /// 由拖动起止点构造箭头；起止点重合时返回 `None`。
     pub fn arrow_from_drag(start: Point, end: Point) -> Option<Self> {
+        Self::arrow_from_drag_with_style(start, end, AnnotationStyle::default())
+    }
+
+    /// 按指定样式构造箭头；起止点重合时返回 `None`。
+    pub fn arrow_from_drag_with_style(
+        start: Point,
+        end: Point,
+        style: AnnotationStyle,
+    ) -> Option<Self> {
         let dx = end.x - start.x;
         let dy = end.y - start.y;
         if (dx * dx + dy * dy).sqrt() < 1.0 {
@@ -98,11 +237,18 @@ impl Annotation {
         Some(Annotation::Arrow {
             from: start,
             to: end,
+            color: style.color,
+            stroke_width: style.size.stroke_width(),
         })
     }
 
     /// 在锚点处构造文字标注；空白内容返回 `None`。
     pub fn text_at(point: Point, content: &str) -> Option<Self> {
+        Self::text_at_with_style(point, content, AnnotationStyle::default())
+    }
+
+    /// 按指定样式在锚点构造文字；空白内容返回 `None`。
+    pub fn text_at_with_style(point: Point, content: &str, style: AnnotationStyle) -> Option<Self> {
         if content.trim().is_empty() {
             return None;
         }
@@ -110,38 +256,67 @@ impl Annotation {
             x: point.x,
             y: point.y,
             content: content.to_string(),
-            font_size: DEFAULT_FONT_SIZE,
+            font_size: style.size.font_size(),
+            color: style.color,
         })
     }
 
     /// 由拖动起止点构造马赛克标注；面积为 0 时返回 `None`。
     pub fn mosaic_from_drag(start: Point, end: Point) -> Option<Self> {
+        Self::mosaic_from_drag_with_style(start, end, AnnotationStyle::default())
+    }
+
+    /// 按指定样式构造马赛克标注；面积为 0 时返回 `None`。
+    pub fn mosaic_from_drag_with_style(
+        start: Point,
+        end: Point,
+        style: AnnotationStyle,
+    ) -> Option<Self> {
         let (x, y, width, height) = drag_rect(start, end)?;
         Some(Annotation::Mosaic {
             x,
             y,
             width,
             height,
+            block_size: style.size.mosaic_block(),
         })
     }
 
     /// 由拖动起止点构造模糊标注；面积为 0 时返回 `None`。
     pub fn blur_from_drag(start: Point, end: Point) -> Option<Self> {
+        Self::blur_from_drag_with_style(start, end, AnnotationStyle::default())
+    }
+
+    /// 按指定样式构造模糊标注；面积为 0 时返回 `None`。
+    pub fn blur_from_drag_with_style(
+        start: Point,
+        end: Point,
+        style: AnnotationStyle,
+    ) -> Option<Self> {
         let (x, y, width, height) = drag_rect(start, end)?;
         Some(Annotation::Blur {
             x,
             y,
             width,
             height,
+            radius: style.size.blur_radius(),
         })
     }
 
     /// 在圆心处构造序号标注。
     pub fn number_at(point: Point, number: u32) -> Self {
+        Self::number_at_with_style(point, number, AnnotationStyle::default())
+    }
+
+    /// 按指定样式在圆心构造序号标注。
+    pub fn number_at_with_style(point: Point, number: u32, style: AnnotationStyle) -> Self {
         Annotation::Number {
             x: point.x,
             y: point.y,
             number,
+            color: style.color,
+            radius: style.size.number_radius(),
+            font_size: style.size.number_font_size(),
         }
     }
 
@@ -153,21 +328,29 @@ impl Annotation {
                 y,
                 width,
                 height,
+                ..
             }
             | Annotation::Mosaic {
                 x,
                 y,
                 width,
                 height,
+                ..
             }
             | Annotation::Blur {
                 x,
                 y,
                 width,
                 height,
+                ..
             } => (*x, *y, *width, *height),
-            Annotation::Arrow { from, to } => {
-                let pad = DEFAULT_STROKE_WIDTH * 2.0;
+            Annotation::Arrow {
+                from,
+                to,
+                stroke_width,
+                ..
+            } => {
+                let pad = stroke_width * 2.0;
                 let x = from.x.min(to.x) - pad;
                 let y = from.y.min(to.y) - pad;
                 (
@@ -182,6 +365,7 @@ impl Annotation {
                 y,
                 content,
                 font_size,
+                ..
             } => {
                 let width: f32 = content
                     .chars()
@@ -190,12 +374,9 @@ impl Annotation {
                     * font_size;
                 (*x, *y, width.max(*font_size), font_size * 1.25)
             }
-            Annotation::Number { x, y, .. } => (
-                x - NUMBER_RADIUS,
-                y - NUMBER_RADIUS,
-                NUMBER_RADIUS * 2.0,
-                NUMBER_RADIUS * 2.0,
-            ),
+            Annotation::Number { x, y, radius, .. } => {
+                (x - radius, y - radius, radius * 2.0, radius * 2.0)
+            }
         }
     }
 }

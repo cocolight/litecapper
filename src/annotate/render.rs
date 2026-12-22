@@ -10,10 +10,6 @@ use crate::capture::Frame;
 
 use super::effects;
 use super::model::{Annotation, Color, Point};
-use super::model::{
-    DEFAULT_BLUR_RADIUS, DEFAULT_COLOR, DEFAULT_MOSAIC_BLOCK, DEFAULT_STROKE_WIDTH,
-    NUMBER_FONT_SIZE, NUMBER_RADIUS,
-};
 use super::text::{draw_text, draw_text_centered};
 
 /// 把标注叠加到底图上，输出同尺寸、同元数据的合成帧。
@@ -33,27 +29,44 @@ pub fn render(base: &Frame, annotations: &[Annotation]) -> Result<Frame, Annotat
                 y,
                 width,
                 height,
-            } => draw_rect(&mut pixmap, *x, *y, *width, *height, DEFAULT_COLOR),
-            Annotation::Arrow { from, to } => draw_arrow(&mut pixmap, *from, *to, DEFAULT_COLOR),
+                color,
+                stroke_width,
+            } => draw_rect(&mut pixmap, *x, *y, *width, *height, *color, *stroke_width),
+            Annotation::Arrow {
+                from,
+                to,
+                color,
+                stroke_width,
+            } => draw_arrow(&mut pixmap, *from, *to, *color, *stroke_width),
             Annotation::Text {
                 x,
                 y,
                 content,
                 font_size,
-            } => draw_text(&mut pixmap, *x, *y, content, *font_size, DEFAULT_COLOR)?,
+                color,
+            } => draw_text(&mut pixmap, *x, *y, content, *font_size, *color)?,
             Annotation::Mosaic {
                 x,
                 y,
                 width,
                 height,
-            } => effects::apply_mosaic(&mut pixmap, *x, *y, *width, *height, DEFAULT_MOSAIC_BLOCK),
+                block_size,
+            } => effects::apply_mosaic(&mut pixmap, *x, *y, *width, *height, *block_size),
             Annotation::Blur {
                 x,
                 y,
                 width,
                 height,
-            } => effects::apply_blur(&mut pixmap, *x, *y, *width, *height, DEFAULT_BLUR_RADIUS),
-            Annotation::Number { x, y, number } => draw_number(&mut pixmap, *x, *y, *number)?,
+                radius,
+            } => effects::apply_blur(&mut pixmap, *x, *y, *width, *height, *radius),
+            Annotation::Number {
+                x,
+                y,
+                number,
+                color,
+                radius,
+                font_size,
+            } => draw_number(&mut pixmap, *x, *y, *number, *color, *radius, *font_size)?,
         }
     }
 
@@ -141,10 +154,17 @@ fn stroke_style(width: f32) -> Stroke {
     }
 }
 
-fn draw_rect(pixmap: &mut Pixmap, x: f32, y: f32, width: f32, height: f32, color: Color) {
+fn draw_rect(
+    pixmap: &mut Pixmap,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    color: Color,
+    stroke: f32,
+) {
     // 拖动预览的橡皮筋边框画在矩形内侧；把描边中心线向内收半个描边宽，
     // 让渲染外沿与拖动范围一致，避免松开鼠标后矩形看起来变大。
-    let stroke = DEFAULT_STROKE_WIDTH;
     let inner_width = width - stroke;
     let inner_height = height - stroke;
     let (rx, ry, rw, rh) = if inner_width > 0.0 && inner_height > 0.0 {
@@ -170,13 +190,21 @@ fn draw_rect(pixmap: &mut Pixmap, x: f32, y: f32, width: f32, height: f32, color
     );
 }
 
-fn draw_number(pixmap: &mut Pixmap, x: f32, y: f32, number: u32) -> Result<(), AnnotateError> {
+fn draw_number(
+    pixmap: &mut Pixmap,
+    x: f32,
+    y: f32,
+    number: u32,
+    color: Color,
+    radius: f32,
+    font_size: f32,
+) -> Result<(), AnnotateError> {
     let mut circle = PathBuilder::new();
-    circle.push_circle(x, y, NUMBER_RADIUS);
+    circle.push_circle(x, y, radius);
     if let Some(path) = circle.finish() {
         pixmap.fill_path(
             &path,
-            &fill_paint(DEFAULT_COLOR),
+            &fill_paint(color),
             FillRule::Winding,
             Transform::identity(),
             None,
@@ -187,12 +215,25 @@ fn draw_number(pixmap: &mut Pixmap, x: f32, y: f32, number: u32) -> Result<(), A
         x,
         y,
         &number.to_string(),
-        NUMBER_FONT_SIZE,
-        Color::rgb(255, 255, 255),
+        font_size,
+        number_text_color(color),
     )
 }
 
-fn draw_arrow(pixmap: &mut Pixmap, from: Point, to: Point, color: Color) {
+/// 浅色底用深色数字，红、蓝、近黑底保留白字。
+fn number_text_color(fill: Color) -> Color {
+    match fill {
+        Color {
+            r: 255,
+            g: 204 | 255,
+            ..
+        }
+        | Color { r: 52, g: 199, .. } => Color::rgb(17, 24, 39),
+        _ => Color::rgb(255, 255, 255),
+    }
+}
+
+fn draw_arrow(pixmap: &mut Pixmap, from: Point, to: Point, color: Color, stroke_width: f32) {
     let dx = to.x - from.x;
     let dy = to.y - from.y;
     let length = (dx * dx + dy * dy).sqrt();
@@ -200,7 +241,7 @@ fn draw_arrow(pixmap: &mut Pixmap, from: Point, to: Point, color: Color) {
         return;
     }
     let dir = (dx / length, dy / length);
-    let head_len = (DEFAULT_STROKE_WIDTH * 4.0).max(14.0).min(length * 0.6);
+    let head_len = (stroke_width * 4.0).max(14.0).min(length * 0.6);
     let head_half = head_len * 0.5;
 
     // 线段终点收在箭头底边中点，避免线头从箭头尖露出。
@@ -213,7 +254,7 @@ fn draw_arrow(pixmap: &mut Pixmap, from: Point, to: Point, color: Color) {
         pixmap.stroke_path(
             &path,
             &stroke_paint(color),
-            &stroke_style(DEFAULT_STROKE_WIDTH),
+            &stroke_style(stroke_width),
             Transform::identity(),
             None,
         );
@@ -236,5 +277,23 @@ fn draw_arrow(pixmap: &mut Pixmap, from: Point, to: Point, color: Color) {
             Transform::identity(),
             None,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::number_text_color;
+    use crate::annotate::Color;
+
+    #[test]
+    fn number_digits_use_dark_text_on_light_badges_and_white_on_dark_badges() {
+        let dark = Color::rgb(17, 24, 39);
+        let white = Color::rgb(255, 255, 255);
+        assert_eq!(number_text_color(Color::rgb(255, 204, 0)), dark);
+        assert_eq!(number_text_color(Color::rgb(255, 255, 255)), dark);
+        assert_eq!(number_text_color(Color::rgb(52, 199, 89)), dark);
+        assert_eq!(number_text_color(Color::rgb(255, 59, 48)), white);
+        assert_eq!(number_text_color(Color::rgb(10, 132, 255)), white);
+        assert_eq!(number_text_color(dark), white);
     }
 }

@@ -27,6 +27,8 @@ litecapper — 用 Rust + Slint 写的轻量截图工具（桌面端）。
 | 记录一轮探索 | `logs/README.md` |
 | 判断「算不算做完」 | `.agents/definition-of-done.md` |
 | 改代码前确认分层、依赖方向、腐化信号 | `.agents/architecture.md`；选型取舍先查 `.agents/adr/` |
+| 沉淀可复用的成功经验 | `.agents/lessons/`（一主题一文件，新增文件登记到本表） |
+| 改 Windows 托盘、排查托盘消失 / `os error 5` / 右键菜单 | `.agents/lessons/windows-tray.md`、ADR-0011 |
 | 配置仓库 / CI / 分支保护 / 依赖安全 | `.agents/configuration.md` |
 | 打 tag、建 Release | `.agents/releasing.md` |
 | 动手前查「要加 X 改哪里」 | `.agents/extension-points.md` |
@@ -43,6 +45,8 @@ litecapper — 用 Rust + Slint 写的轻量截图工具（桌面端）。
 > **读取预算**：一次任务读进来的文档控制在 400 行内。不确定读哪些时跑 `./scripts/context-budget.sh <module>`，它把路由表算成行数。
 >
 > `.agents/` 是点目录，`grep` 默认搜不到它，所以上表是它唯一可靠的入口。
+>
+> `.agents/lessons/` 只沉淀经实机或生产验证的成功经验；探索过程、失败记录与验证叙事留在 `logs/`。
 
 > **文档落点**：`.agents/` 是工程协作文档（AI 与人共读），改动须走 §9 同改矩阵；**`docs` 目录只放使用者文档**（安装、使用、API 参考、教程），工程文档一律不进 `docs`。`.agents/` 下新增 `.md` 必须在上表出现，否则 `scripts/check-fast.sh` 拦下。
 

@@ -20,7 +20,8 @@
 | [0004](0004-capture-backend.md) | 截图后端与平台范围（Windows 优先，xcap 先行） | 已接受 |
 | [0005](0005-annotation-render.md) | 标注用独立数据模型与 CPU 光栅化（tiny-skia） | 已接受 |
 | [0006](0006-text-rendering.md) | 文字标注渲染选型（cosmic-text） | 已接受 |
-| [0007](0007-hotkey-tray.md) | 全局快捷键与托盘常驻选型（global-hotkey + tray-icon） | 已接受 |
+| [0007](0007-hotkey-tray.md) | 全局快捷键与托盘常驻选型（global-hotkey + tray-icon） | 托盘部分被 0011 取代 |
 | [0008](0008-long-screenshot.md) | 长截图滚动抓帧与拼接方案 | 已接受 |
 | [0009](0009-window-selection-capture.md) | 窗口选择截图采用冻结帧裁剪与边界命中 | 已接受 |
 | [0010](0010-settings-storage-autostart.md) | 用户设置存储、快捷键热替换与开机自启方案 | 已接受 |
+| [0011](0011-native-windows-tray.md) | 原生 Win32 托盘替代 tray-icon，补齐右键菜单与重试 | 已接受 |

@@ -1,4 +1,4 @@
-// Windows 平台实现：tray-icon 托盘图标 + global-hotkey 全局快捷键（ADR-0007、ADR-0010）。
+// Windows 平台实现：原生 Win32 托盘 + global-hotkey 全局快捷键（ADR-0007、ADR-0010、ADR-0011）。
 // 两者都要求在带消息循环的线程（主线程）创建；事件在后台线程接收并回调上报。
 
 use std::str::FromStr;
@@ -8,15 +8,12 @@ use std::thread;
 
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
-use tray_icon::menu::{Menu, MenuEvent, MenuItem};
-use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use super::PlatformError;
 use super::PlatformEvent;
 
-use super::event_from_menu_id;
 use super::hotkey::{HotkeySpec, global_hotkey_text};
-use super::tray_icon_rgba;
+use super::tray::TrayIcon;
 
 /// Windows 平台句柄：持有托盘图标、菜单项、快捷键管理器与当前快捷键，释放时一并清理。
 pub struct Platform {
@@ -24,15 +21,13 @@ pub struct Platform {
     hotkey_manager: Option<GlobalHotKeyManager>,
     current_id: Arc<AtomicU32>,
     current_hotkey: Mutex<Option<HotKey>>,
-    _show_item: MenuItem,
-    _quit_item: MenuItem,
     warning: Option<String>,
 }
 
 impl Platform {
     /// 创建托盘图标并注册初始全局快捷键，事件经 `on_event` 回调上报。
     ///
-    /// 托盘图标注册失败时返回错误（调用方回退为无托盘模式，关窗即退出）；
+    /// 只有图标或消息窗口创建失败才返回错误。外壳暂不可用时保留托盘对象并后台重试；
     /// 全局快捷键注册失败不丢弃托盘与管理器，而是通过 [`Platform::warning`] 上报。
     pub fn start(
         on_event: impl Fn(PlatformEvent) + Send + Sync + 'static,
@@ -40,29 +35,8 @@ impl Platform {
     ) -> Result<Self, PlatformError> {
         let callback: Arc<dyn Fn(PlatformEvent) + Send + Sync> = Arc::new(on_event);
 
-        let menu = Menu::new();
-        let show_item = MenuItem::with_id(super::MENU_ID_SHOW, "显示主窗口", true, None);
-        let quit_item = MenuItem::with_id(super::MENU_ID_QUIT, "退出", true, None);
-        menu.append_items(&[&show_item, &quit_item])
-            .map_err(|err| PlatformError::InitFailed(format!("创建托盘菜单失败：{err}")))?;
-
-        let icon = Icon::from_rgba(
-            tray_icon_rgba(),
-            super::TRAY_ICON_SIZE,
-            super::TRAY_ICON_SIZE,
-        )
-        .map_err(|err| PlatformError::InitFailed(format!("创建托盘图标失败：{err}")))?;
-        let tray = TrayIconBuilder::new()
-            .with_menu(Box::new(menu))
-            .with_tooltip(tooltip_text(initial_hotkey))
-            .with_icon(icon.clone())
-            .with_menu_on_left_click(false)
-            .build()
-            .map_err(|err| PlatformError::InitFailed(format!("创建托盘图标失败：{err}")))?;
-        // tray-icon 会静默忽略 NIM_ADD 失败；经公开 API 再设置一次图标，
-        // 由库使用真实内部 ID 校验 NIM_MODIFY 并返回系统错误。
-        tray.set_icon(Some(icon))
-            .map_err(|err| PlatformError::InitFailed(format!("注册系统托盘图标失败：{err}")))?;
+        let tray = TrayIcon::new(Arc::clone(&callback), &tooltip_text(initial_hotkey))
+            .map_err(|err| PlatformError::InitFailed(err.to_string()))?;
 
         let mut warning = None;
         let (hotkey_manager, initial) = match GlobalHotKeyManager::new() {
@@ -100,44 +74,11 @@ impl Platform {
             });
         }
 
-        // 菜单事件（后台线程阻塞接收，避免轮询占用 CPU）。
-        {
-            let callback = Arc::clone(&callback);
-            thread::spawn(move || {
-                let receiver = MenuEvent::receiver();
-                while let Ok(event) = receiver.recv() {
-                    if let Some(action) = event_from_menu_id(event.id.0.as_str()) {
-                        callback(action);
-                    }
-                }
-            });
-        }
-
-        // 托盘左键单击显示主窗口。
-        {
-            let callback = Arc::clone(&callback);
-            thread::spawn(move || {
-                let receiver = TrayIconEvent::receiver();
-                while let Ok(event) = receiver.recv() {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                    {
-                        callback(PlatformEvent::ShowWindow);
-                    }
-                }
-            });
-        }
-
         Ok(Self {
             tray,
             hotkey_manager,
             current_id,
             current_hotkey: Mutex::new(initial),
-            _show_item: show_item,
-            _quit_item: quit_item,
             warning,
         })
     }
@@ -165,7 +106,7 @@ impl Platform {
             let _ = manager.unregister(old);
         }
         drop(guard);
-        let _ = self.tray.set_tooltip(Some(tooltip_text(spec)));
+        let _ = self.tray.set_tooltip(tooltip_text(spec));
         Ok(())
     }
 }

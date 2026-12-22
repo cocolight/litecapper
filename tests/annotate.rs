@@ -1,7 +1,9 @@
 // 标注测试：数据模型、渲染像素、撤销恢复、坐标换算与导出验收（跨平台，CI 任意平台可跑）。
 
 use image::GenericImageView;
-use litecapper::annotate::{self, Annotation, AnnotationModel, Point, ToolKind};
+use litecapper::annotate::{
+    self, Annotation, AnnotationModel, AnnotationStyle, Point, SizeLevel, ToolKind,
+};
 use litecapper::app::annotate_flow::AnnotationSession;
 use litecapper::capture::Frame;
 use litecapper::export;
@@ -94,12 +96,8 @@ fn render_with_empty_annotations_returns_original_pixels_exactly() {
 #[test]
 fn render_rect_changes_pixels_on_border_only() {
     let base = solid_frame(64, 64, [255, 255, 255, 255]);
-    let rect = Annotation::Rect {
-        x: 10.0,
-        y: 10.0,
-        width: 30.0,
-        height: 20.0,
-    };
+    let rect = Annotation::rect_from_drag(Point { x: 10.0, y: 10.0 }, Point { x: 40.0, y: 30.0 })
+        .expect("矩形构造应成功");
     let rendered = annotate::render(&base, &[rect]).expect("矩形渲染应成功");
     assert_eq!(rendered.rgba.len(), base.rgba.len());
 
@@ -380,12 +378,9 @@ fn render_blur_changes_pixels_inside_rect_only() {
 #[test]
 fn render_effects_clip_at_image_edges() {
     let base = pattern_frame(40, 30);
-    let mosaic = Annotation::Mosaic {
-        x: 30.0,
-        y: 20.0,
-        width: 30.0,
-        height: 30.0,
-    };
+    let mosaic =
+        Annotation::mosaic_from_drag(Point { x: 30.0, y: 20.0 }, Point { x: 60.0, y: 50.0 })
+            .expect("马赛克构造应成功");
     let rendered = annotate::render(&base, &[mosaic]).expect("越界马赛克应裁剪后渲染");
     assert!(
         changed_pixels_in_rect(&rendered, &base, 30, 20, 40, 30) > 0,
@@ -393,12 +388,8 @@ fn render_effects_clip_at_image_edges() {
     );
     assert_pixels_outside_rect_unchanged(&rendered, &base, 30, 20, 40, 30);
 
-    let blur = Annotation::Blur {
-        x: -10.0,
-        y: -5.0,
-        width: 25.0,
-        height: 20.0,
-    };
+    let blur = Annotation::blur_from_drag(Point { x: -10.0, y: -5.0 }, Point { x: 15.0, y: 15.0 })
+        .expect("模糊构造应成功");
     let rendered = annotate::render(&base, &[blur]).expect("越界模糊应裁剪后渲染");
     assert!(
         changed_pixels_in_rect(&rendered, &base, 0, 0, 15, 15) > 0,
@@ -565,4 +556,203 @@ fn select_at_picks_topmost_annotation_and_misses_return_none() {
     assert!(session.select_at(Point { x: 30.0, y: 30.0 }).is_some());
     session.set_tool(ToolKind::Rect);
     assert_eq!(session.selected_index(), None, "切换工具应清空选中态");
+}
+
+#[test]
+fn style_presets_expose_documented_physical_values() {
+    assert_eq!(
+        annotate::palette_color(0),
+        Some(annotate::Color::rgb(255, 59, 48))
+    );
+    assert_eq!(
+        annotate::palette_color(3),
+        Some(annotate::Color::rgb(10, 132, 255))
+    );
+    assert_eq!(annotate::palette_color(-1), None);
+    assert_eq!(annotate::palette_color(6), None);
+
+    let medium = SizeLevel::default();
+    assert_eq!(medium, SizeLevel::Medium);
+    assert_eq!(SizeLevel::from_index(0), Some(SizeLevel::Small));
+    assert_eq!(SizeLevel::from_index(2), Some(SizeLevel::Large));
+    assert_eq!(SizeLevel::from_index(3), None);
+    assert_eq!(SizeLevel::Small.stroke_width(), 2.0);
+    assert_eq!(medium.stroke_width(), annotate::DEFAULT_STROKE_WIDTH);
+    assert_eq!(SizeLevel::Large.stroke_width(), 7.0);
+    assert_eq!(SizeLevel::Small.font_size(), 24.0);
+    assert_eq!(medium.font_size(), annotate::DEFAULT_FONT_SIZE);
+    assert_eq!(SizeLevel::Large.font_size(), 44.0);
+    assert_eq!(SizeLevel::Small.mosaic_block(), 8);
+    assert_eq!(medium.mosaic_block(), annotate::DEFAULT_MOSAIC_BLOCK);
+    assert_eq!(SizeLevel::Large.mosaic_block(), 20);
+    assert_eq!(SizeLevel::Small.blur_radius(), 5);
+    assert_eq!(medium.blur_radius(), annotate::DEFAULT_BLUR_RADIUS);
+    assert_eq!(SizeLevel::Large.blur_radius(), 14);
+    assert_eq!(SizeLevel::Small.number_radius(), 14.0);
+    assert_eq!(SizeLevel::Large.number_font_size(), 30.0);
+}
+
+#[test]
+fn session_style_applies_to_new_annotations_and_survives_undo_redo() {
+    let mut session = AnnotationSession::open(solid_frame(120, 80, [250, 250, 250, 255]));
+    let blue = annotate::palette_color(3).expect("色板索引 3 应为蓝色");
+    let yellow = annotate::palette_color(1).expect("色板索引 1 应为黄色");
+    assert_eq!(session.style(), AnnotationStyle::default());
+
+    session.set_color(blue);
+    session.set_size(SizeLevel::Large);
+    assert!(session.add_drag(Point { x: 8.0, y: 8.0 }, Point { x: 68.0, y: 48.0 }));
+    let first = session.annotations()[0].clone();
+    assert!(matches!(
+        first,
+        Annotation::Rect {
+            color,
+            stroke_width,
+            ..
+        } if color == blue && stroke_width == 7.0
+    ));
+
+    session.set_color(yellow);
+    session.set_size(SizeLevel::Small);
+    session.set_tool(ToolKind::Arrow);
+    assert!(session.add_drag(Point { x: 20.0, y: 60.0 }, Point { x: 90.0, y: 60.0 }));
+    assert!(matches!(
+        session.annotations()[1],
+        Annotation::Arrow {
+            color,
+            stroke_width,
+            ..
+        } if color == yellow && stroke_width == 2.0
+    ));
+    assert_eq!(
+        session.annotations()[0],
+        first,
+        "切换当前样式不得改写第一条标注"
+    );
+
+    assert!(session.undo());
+    assert_eq!(session.annotations(), std::slice::from_ref(&first));
+    assert_eq!(session.style().color, yellow, "撤销标注不撤销当前样式");
+    assert!(session.redo());
+    assert_eq!(session.annotations().len(), 2);
+    assert!(matches!(
+        session.annotations()[1],
+        Annotation::Arrow { color, .. } if color == yellow
+    ));
+}
+
+#[test]
+fn styled_text_number_and_effect_fields_reach_the_renderer() {
+    let style = AnnotationStyle {
+        color: annotate::Color::rgb(52, 199, 89),
+        size: SizeLevel::Large,
+    };
+    let text = Annotation::text_at_with_style(Point { x: 4.0, y: 4.0 }, "Style", style)
+        .expect("样式文字应可构造");
+    assert!(matches!(
+        text,
+        Annotation::Text {
+            font_size,
+            color,
+            ..
+        } if font_size == 44.0 && color == style.color
+    ));
+    let number = Annotation::number_at_with_style(Point { x: 80.0, y: 40.0 }, 7, style);
+    assert!(matches!(
+        number,
+        Annotation::Number {
+            color,
+            radius,
+            font_size,
+            ..
+        } if color == style.color && radius == 24.0 && font_size == 30.0
+    ));
+
+    let base = pattern_frame(120, 80);
+    let mut small_style = style;
+    small_style.size = SizeLevel::Small;
+    let small_text = Annotation::text_at_with_style(Point { x: 4.0, y: 4.0 }, "Style", small_style)
+        .expect("小号文字应可构造");
+    let small_rendered = annotate::render(&base, &[small_text]).expect("小号文字应可渲染");
+    let large_rendered = annotate::render(&base, &[text]).expect("大号文字应可渲染");
+    assert_ne!(
+        small_rendered.rgba, large_rendered.rgba,
+        "字号档位应实际改变文字像素"
+    );
+
+    let mut mosaic_style = style;
+    mosaic_style.size = SizeLevel::Small;
+    let small_mosaic = Annotation::mosaic_from_drag_with_style(
+        Point { x: 12.0, y: 12.0 },
+        Point { x: 70.0, y: 60.0 },
+        mosaic_style,
+    )
+    .expect("弱马赛克应可构造");
+    let large_mosaic = Annotation::mosaic_from_drag_with_style(
+        Point { x: 12.0, y: 12.0 },
+        Point { x: 70.0, y: 60.0 },
+        style,
+    )
+    .expect("强马赛克应可构造");
+    assert_ne!(
+        annotate::render(&base, &[small_mosaic])
+            .expect("弱马赛克应可渲染")
+            .rgba,
+        annotate::render(&base, &[large_mosaic])
+            .expect("强马赛克应可渲染")
+            .rgba,
+        "马赛克强度应实际改变输出像素"
+    );
+
+    let small_blur = Annotation::blur_from_drag_with_style(
+        Point { x: 12.0, y: 12.0 },
+        Point { x: 70.0, y: 60.0 },
+        mosaic_style,
+    )
+    .expect("弱模糊应可构造");
+    let large_blur = Annotation::blur_from_drag_with_style(
+        Point { x: 12.0, y: 12.0 },
+        Point { x: 70.0, y: 60.0 },
+        style,
+    )
+    .expect("强模糊应可构造");
+    assert_ne!(
+        annotate::render(&base, &[small_blur])
+            .expect("弱模糊应可渲染")
+            .rgba,
+        annotate::render(&base, &[large_blur])
+            .expect("强模糊应可渲染")
+            .rgba,
+        "模糊强度应实际改变输出像素"
+    );
+}
+
+#[test]
+fn styled_rect_uses_selected_color_and_stroke_width() {
+    let base = solid_frame(100, 80, [255, 255, 255, 255]);
+    let style = AnnotationStyle {
+        color: annotate::Color::rgb(10, 132, 255),
+        size: SizeLevel::Large,
+    };
+    let rect = Annotation::rect_from_drag_with_style(
+        Point { x: 10.0, y: 10.0 },
+        Point { x: 80.0, y: 60.0 },
+        style,
+    )
+    .expect("蓝色粗矩形应可构造");
+    let rendered = annotate::render(&base, &[rect]).expect("粗矩形应可渲染");
+    let border = pixel(&rendered, 45, 10);
+    assert!(
+        border[2] > border[0] && border[2] > border[1],
+        "边框应呈现所选蓝色，实际 {border:?}"
+    );
+    assert!(
+        pixel(&rendered, 45, 14) != pixel(&base, 45, 14),
+        "7 像素描边应覆盖比默认描边更靠内的像素"
+    );
+    assert_eq!(
+        pixel(&rendered, 45, 30),
+        pixel(&base, 45, 30),
+        "矩形内部仍不被填充"
+    );
 }

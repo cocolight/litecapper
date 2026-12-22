@@ -1,6 +1,9 @@
 // 标注会话编排：底图 + 标注模型 + 当前工具 + 文字锚点，纯逻辑可单测。
 
-use crate::annotate::{self, AnnotateError, Annotation, AnnotationModel, Point, ToolKind};
+use crate::annotate::{
+    self, AnnotateError, Annotation, AnnotationModel, AnnotationStyle, Color, Point, SizeLevel,
+    ToolKind,
+};
 use crate::capture::Frame;
 
 /// 一次标注编辑会话。坐标均为底图物理像素。
@@ -9,6 +12,7 @@ pub struct AnnotationSession {
     base: Frame,
     model: AnnotationModel,
     tool: ToolKind,
+    style: AnnotationStyle,
     text_anchor: Option<Point>,
     selected: Option<usize>,
 }
@@ -20,6 +24,7 @@ impl AnnotationSession {
             base,
             model: AnnotationModel::new(),
             tool: ToolKind::default(),
+            style: AnnotationStyle::default(),
             text_anchor: None,
             selected: None,
         }
@@ -38,6 +43,21 @@ impl AnnotationSession {
     /// 当前工具。
     pub fn tool(&self) -> ToolKind {
         self.tool
+    }
+
+    /// 新标注使用的颜色与尺寸档位。
+    pub fn style(&self) -> AnnotationStyle {
+        self.style
+    }
+
+    /// 修改后续新标注的颜色；已有标注保持各自的颜色。
+    pub fn set_color(&mut self, color: Color) {
+        self.style.color = color;
+    }
+
+    /// 修改后续新标注的尺寸档位；已有标注保持各自的大小。
+    pub fn set_size(&mut self, size: SizeLevel) {
+        self.style.size = size;
     }
 
     /// 切换工具；离开文字工具时清空待定文字锚点，并清空选中态。
@@ -61,7 +81,7 @@ impl AnnotationSession {
 
     /// 用当前工具由拖动起止点构造标注并加入模型；未产生有效标注时返回 `false`。
     pub fn add_drag(&mut self, start: Point, end: Point) -> bool {
-        let Some(annotation) = self.tool.build_from_drag(start, end) else {
+        let Some(annotation) = self.tool.build_from_drag_with_style(start, end, self.style) else {
             return false;
         };
         self.model.add(annotation);
@@ -74,7 +94,7 @@ impl AnnotationSession {
         let Some(anchor) = self.text_anchor else {
             return false;
         };
-        let Some(annotation) = Annotation::text_at(anchor, content) else {
+        let Some(annotation) = Annotation::text_at_with_style(anchor, content, self.style) else {
             return false;
         };
         self.model.add(annotation);
@@ -96,7 +116,8 @@ impl AnnotationSession {
             .max()
             .unwrap_or(0)
             .saturating_add(1);
-        self.model.add(Annotation::number_at(point, number));
+        self.model
+            .add(Annotation::number_at_with_style(point, number, self.style));
         self.selected = None;
         true
     }
