@@ -16,10 +16,10 @@ use litecapper::app::about;
 use litecapper::app::annotate_flow::AnnotationSession;
 use litecapper::app::capture_flow;
 use litecapper::app::capture_workspace::{
-    DraftSnapshot, RegionDraft, SIZE_LABEL_HEIGHT, SIZE_LABEL_WIDTH, ToolbarDrag, ToolbarRect,
-    drag_toolbar_position, format_physical_size, hit_test_resize_handle, place_size_label,
-    place_toolbar, place_toolbar_status_y, preview_logical_selection, resize_handle_to_index,
-    resolve_toolbar,
+    DraftSnapshot, RegionDraft, SIZE_LABEL_HEIGHT, SIZE_LABEL_WIDTH, TOOLBAR_WIDE_SIZE,
+    ToolbarDrag, ToolbarRect, drag_toolbar_position, format_physical_size, hit_test_resize_handle,
+    place_size_label, place_toolbar, place_toolbar_status_y, preview_logical_selection,
+    resize_handle_to_index, resolve_toolbar, toolbar_size_for_viewport,
 };
 use litecapper::app::pin_flow::{PinError, PinId, PinManager};
 use litecapper::app::scroll_flow::{self, LongCaptureError, LongCaptureOptions, ScrollDriver};
@@ -40,7 +40,6 @@ use litecapper::capture::XcapBackend;
 
 /// 区域编辑专用的移动模式编号，不是标注模型里的 ToolKind。
 const REGION_MOVE_TOOL: i32 = 7;
-const REGION_TOOLBAR_SIZE: (f32, f32) = (800.0, 90.0);
 
 /// 选区确认后的用途：普通区域截图、窗口截图或长截图。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1361,7 +1360,13 @@ fn enter_editor_workspace(
     let physical = new_draft.region();
     let viewport =
         visible_controls_viewport((frozen_frame.width, frozen_frame.height), scale_factor);
-    let toolbar = place_toolbar(selection, viewport, REGION_TOOLBAR_SIZE, 8.0, 8.0);
+    let toolbar = place_toolbar(
+        selection,
+        viewport,
+        toolbar_size_for_viewport(viewport),
+        8.0,
+        8.0,
+    );
     match draft_slot.lock() {
         Ok(mut slot) => *slot = Some(new_draft),
         Err(_) => {
@@ -2245,7 +2250,13 @@ fn effective_toolbar_rect(
     selection: Selection,
     viewport: (f32, f32),
 ) -> ToolbarRect {
-    let automatic = place_toolbar(selection, viewport, REGION_TOOLBAR_SIZE, 8.0, 8.0);
+    let automatic = place_toolbar(
+        selection,
+        viewport,
+        toolbar_size_for_viewport(viewport),
+        8.0,
+        8.0,
+    );
     let manual = overlay
         .get_toolbar_manual()
         .then(|| (overlay.get_toolbar_x(), overlay.get_toolbar_y()));
@@ -2263,6 +2274,7 @@ fn publish_toolbar_layout(
     overlay.set_toolbar_y(toolbar.y);
     overlay.set_toolbar_width(toolbar.width);
     overlay.set_toolbar_height(toolbar.height);
+    overlay.set_toolbar_compact(toolbar.width < TOOLBAR_WIDE_SIZE.0);
     overlay.set_draft_status_y(place_toolbar_status_y(toolbar, selection, viewport, 8.0));
 }
 

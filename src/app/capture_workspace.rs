@@ -471,6 +471,22 @@ pub fn preview_logical_selection(preview: &Frame, region: Region) -> Selection {
     region.to_selection(scale)
 }
 
+/// 悬浮工具栏宽版尺寸：全部工具与输出按钮文字完整显示。
+pub const TOOLBAR_WIDE_SIZE: (f32, f32) = (880.0, 90.0);
+/// 悬浮工具栏紧凑版尺寸：窄视口下复制、保存、贴图只显示图标，工具不折叠。
+pub const TOOLBAR_COMPACT_SIZE: (f32, f32) = (760.0, 90.0);
+/// 宽版工具栏加两侧各 8px 可见边距所需的最小逻辑视口宽度。
+pub const TOOLBAR_WIDE_MIN_VIEWPORT_WIDTH: f32 = TOOLBAR_WIDE_SIZE.0 + 16.0;
+
+/// 按逻辑视口宽度选择工具栏容量：够宽保留输出文字，较窄时切紧凑版；高度保持不变。
+pub fn toolbar_size_for_viewport(viewport: (f32, f32)) -> (f32, f32) {
+    if viewport.0.is_finite() && viewport.0 >= TOOLBAR_WIDE_MIN_VIEWPORT_WIDTH {
+        TOOLBAR_WIDE_SIZE
+    } else {
+        TOOLBAR_COMPACT_SIZE
+    }
+}
+
 /// 悬浮工具栏相对选区的首选位置。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolbarPlacement {

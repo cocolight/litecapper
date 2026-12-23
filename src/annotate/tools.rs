@@ -8,6 +8,10 @@ pub enum ToolKind {
     /// 矩形框。
     #[default]
     Rect,
+    /// 椭圆描边。
+    Ellipse,
+    /// 直线段。
+    Line,
     /// 箭头。
     Arrow,
     /// 文字。
@@ -27,6 +31,8 @@ impl ToolKind {
     pub fn id(self) -> &'static str {
         match self {
             ToolKind::Rect => "rect",
+            ToolKind::Ellipse => "ellipse",
+            ToolKind::Line => "line",
             ToolKind::Arrow => "arrow",
             ToolKind::Text => "text",
             ToolKind::Mosaic => "mosaic",
@@ -40,6 +46,8 @@ impl ToolKind {
     pub fn name(self) -> &'static str {
         match self {
             ToolKind::Rect => "矩形",
+            ToolKind::Ellipse => "椭圆",
+            ToolKind::Line => "直线",
             ToolKind::Arrow => "箭头",
             ToolKind::Text => "文字",
             ToolKind::Mosaic => "马赛克",
@@ -49,7 +57,8 @@ impl ToolKind {
         }
     }
 
-    /// 界面工具索引（0 矩形、1 箭头、2 文字、3 马赛克、4 模糊、5 序号、6 选择）转工具。
+    /// 界面工具索引（0 矩形、1 箭头、2 文字、3 马赛克、4 模糊、5 序号、6 选择、
+    /// 8 椭圆、9 直线；7 是悬浮工作台专用的移动选区）转工具。
     pub fn from_index(index: i32) -> Option<Self> {
         match index {
             0 => Some(ToolKind::Rect),
@@ -59,6 +68,8 @@ impl ToolKind {
             4 => Some(ToolKind::Blur),
             5 => Some(ToolKind::Number),
             6 => Some(ToolKind::Select),
+            8 => Some(ToolKind::Ellipse),
+            9 => Some(ToolKind::Line),
             _ => None,
         }
     }
@@ -77,6 +88,8 @@ impl ToolKind {
     ) -> Option<Annotation> {
         match self {
             ToolKind::Rect => Annotation::rect_from_drag_with_style(start, end, style),
+            ToolKind::Ellipse => Annotation::ellipse_from_drag_with_style(start, end, style),
+            ToolKind::Line => Annotation::line_from_drag_with_style(start, end, style),
             ToolKind::Arrow => Annotation::arrow_from_drag_with_style(start, end, style),
             ToolKind::Mosaic => Annotation::mosaic_from_drag_with_style(start, end, style),
             ToolKind::Blur => Annotation::blur_from_drag_with_style(start, end, style),
@@ -89,6 +102,8 @@ impl ToolKind {
         let matches_tool = matches!(
             (self, annotation),
             (ToolKind::Rect, Annotation::Rect { .. })
+                | (ToolKind::Ellipse, Annotation::Ellipse { .. })
+                | (ToolKind::Line, Annotation::Line { .. })
                 | (ToolKind::Arrow, Annotation::Arrow { .. })
                 | (ToolKind::Text, Annotation::Text { .. })
                 | (ToolKind::Mosaic, Annotation::Mosaic { .. })
@@ -100,9 +115,11 @@ impl ToolKind {
 }
 
 /// 注册表：当前支持的全部工具。
-pub fn all_tools() -> [ToolKind; 7] {
+pub fn all_tools() -> [ToolKind; 9] {
     [
         ToolKind::Rect,
+        ToolKind::Ellipse,
+        ToolKind::Line,
         ToolKind::Arrow,
         ToolKind::Text,
         ToolKind::Mosaic,
@@ -144,6 +161,19 @@ fn hit_test_annotation(annotation: &Annotation, point: Point) -> bool {
             height,
             ..
         } => point_in_rect(point, *x, *y, *width, *height),
+        Annotation::Ellipse {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => point_in_ellipse(point, *x, *y, *width, *height),
+        Annotation::Line {
+            from,
+            to,
+            stroke_width,
+            ..
+        } => distance_to_segment(point, *from, *to) <= stroke_width.max(4.0),
         Annotation::Arrow {
             from,
             to,
@@ -161,6 +191,18 @@ fn hit_test_annotation(annotation: &Annotation, point: Point) -> bool {
 
 fn point_in_rect(point: Point, x: f32, y: f32, width: f32, height: f32) -> bool {
     point.x >= x && point.x <= x + width && point.y >= y && point.y <= y + height
+}
+
+/// 点是否在椭圆内部或边界上；外接框中心为圆心，宽高为两轴全长。
+fn point_in_ellipse(point: Point, x: f32, y: f32, width: f32, height: f32) -> bool {
+    let rx = width / 2.0;
+    let ry = height / 2.0;
+    if rx <= 0.0 || ry <= 0.0 {
+        return false;
+    }
+    let nx = (point.x - (x + rx)) / rx;
+    let ny = (point.y - (y + ry)) / ry;
+    nx * nx + ny * ny <= 1.0
 }
 
 fn distance_to_segment(point: Point, from: Point, to: Point) -> f32 {
