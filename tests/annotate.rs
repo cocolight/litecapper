@@ -756,3 +756,502 @@ fn styled_rect_uses_selected_color_and_stroke_width() {
         "矩形内部仍不被填充"
     );
 }
+fn changed_pixel_count(before: &Frame, after: &Frame) -> usize {
+    before
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(after.rgba.as_chunks::<4>().0.iter())
+        .filter(|(a, b)| a != b)
+        .count()
+}
+
+#[test]
+fn tool_registry_adds_ellipse_and_line_without_renumbering_existing_tools() {
+    assert_eq!(ToolKind::from_index(0), Some(ToolKind::Rect));
+    assert_eq!(ToolKind::from_index(1), Some(ToolKind::Arrow));
+    assert_eq!(ToolKind::from_index(2), Some(ToolKind::Text));
+    assert_eq!(ToolKind::from_index(3), Some(ToolKind::Mosaic));
+    assert_eq!(ToolKind::from_index(4), Some(ToolKind::Blur));
+    assert_eq!(ToolKind::from_index(5), Some(ToolKind::Number));
+    assert_eq!(ToolKind::from_index(6), Some(ToolKind::Select));
+    assert_eq!(
+        ToolKind::from_index(7),
+        None,
+        "7 是悬浮工作台的移动选区，不是标注工具"
+    );
+    assert_eq!(ToolKind::from_index(8), Some(ToolKind::Ellipse));
+    assert_eq!(ToolKind::from_index(9), Some(ToolKind::Line));
+    assert_eq!(ToolKind::from_index(10), None);
+
+    assert_eq!(ToolKind::Ellipse.id(), "ellipse");
+    assert_eq!(ToolKind::Ellipse.name(), "椭圆");
+    assert_eq!(ToolKind::Line.id(), "line");
+    assert_eq!(ToolKind::Line.name(), "直线");
+    let tools = annotate::tools::all_tools();
+    assert_eq!(tools.len(), 9);
+    assert!(tools.contains(&ToolKind::Ellipse));
+    assert!(tools.contains(&ToolKind::Line));
+}
+
+#[test]
+fn ellipse_and_line_drag_construction_normalizes_and_rejects_degenerate_input() {
+    let style = AnnotationStyle {
+        color: annotate::Color::rgb(10, 132, 255),
+        size: SizeLevel::Large,
+    };
+    let ellipse = ToolKind::Ellipse
+        .build_from_drag_with_style(
+            Point { x: 90.0, y: 70.0 },
+            Point { x: 10.0, y: 20.0 },
+            style,
+        )
+        .expect("反向拖动应产生椭圆");
+    assert_eq!(
+        ellipse,
+        Annotation::Ellipse {
+            x: 10.0,
+            y: 20.0,
+            width: 80.0,
+            height: 50.0,
+            color: style.color,
+            stroke_width: 7.0,
+        }
+    );
+    assert!(
+        Annotation::ellipse_from_drag(Point { x: 5.0, y: 5.0 }, Point { x: 5.0, y: 30.0 })
+            .is_none()
+    );
+    assert!(
+        Annotation::ellipse_from_drag(Point { x: 5.0, y: 5.0 }, Point { x: 30.0, y: 5.0 })
+            .is_none()
+    );
+
+    for (start, end) in [
+        (Point { x: 10.0, y: 50.0 }, Point { x: 70.0, y: 50.0 }),
+        (Point { x: 30.0, y: 10.0 }, Point { x: 30.0, y: 60.0 }),
+        (Point { x: 80.0, y: 60.0 }, Point { x: 10.0, y: 20.0 }),
+    ] {
+        let line = ToolKind::Line
+            .build_from_drag_with_style(start, end, style)
+            .expect("水平、垂直、斜线及反向拖动都应有效");
+        assert_eq!(
+            line,
+            Annotation::Line {
+                from: start,
+                to: end,
+                color: style.color,
+                stroke_width: 7.0,
+            },
+            "直线保留原始端点与方向，不做角度吸附",
+        );
+    }
+    assert!(
+        Annotation::line_from_drag(Point { x: 5.0, y: 5.0 }, Point { x: 5.0, y: 5.0 }).is_none()
+    );
+    assert!(
+        Annotation::line_from_drag(Point { x: 5.0, y: 5.0 }, Point { x: 5.4, y: 5.0 }).is_none()
+    );
+    assert!(
+        ToolKind::Ellipse
+            .build_from_drag(Point { x: 5.0, y: 5.0 }, Point { x: 5.0, y: 5.0 })
+            .is_none()
+    );
+    assert!(
+        ToolKind::Line
+            .build_from_drag(Point { x: 5.0, y: 5.0 }, Point { x: 5.0, y: 5.0 })
+            .is_none()
+    );
+}
+
+#[test]
+fn new_shape_tools_use_selected_color_and_three_stroke_widths() {
+    let color = annotate::Color::rgb(52, 199, 89);
+    for (size, expected) in [
+        (SizeLevel::Small, 2.0),
+        (SizeLevel::Medium, 4.0),
+        (SizeLevel::Large, 7.0),
+    ] {
+        let style = AnnotationStyle { color, size };
+        match ToolKind::Ellipse.build_from_drag_with_style(
+            Point { x: 0.0, y: 0.0 },
+            Point { x: 40.0, y: 20.0 },
+            style,
+        ) {
+            Some(Annotation::Ellipse {
+                color: c,
+                stroke_width,
+                ..
+            }) => {
+                assert_eq!(c, color);
+                assert_eq!(stroke_width, expected);
+            }
+            other => panic!("应构造椭圆，实际 {other:?}"),
+        }
+        match ToolKind::Line.build_from_drag_with_style(
+            Point { x: 0.0, y: 0.0 },
+            Point { x: 40.0, y: 20.0 },
+            style,
+        ) {
+            Some(Annotation::Line {
+                color: c,
+                stroke_width,
+                ..
+            }) => {
+                assert_eq!(c, color);
+                assert_eq!(stroke_width, expected);
+            }
+            other => panic!("应构造直线，实际 {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn ellipse_and_line_translate_and_report_bounds_without_changing_style() {
+    let style = AnnotationStyle {
+        color: annotate::Color::rgb(255, 204, 0),
+        size: SizeLevel::Large,
+    };
+    let ellipse = Annotation::ellipse_from_drag_with_style(
+        Point { x: 10.0, y: 20.0 },
+        Point { x: 90.0, y: 70.0 },
+        style,
+    )
+    .unwrap();
+    let moved = ellipse.translated(5, -3);
+    assert_eq!(moved.bounds(), (15.0, 17.0, 80.0, 50.0));
+    match &moved {
+        Annotation::Ellipse {
+            color,
+            stroke_width,
+            ..
+        } => {
+            assert_eq!(*color, style.color);
+            assert_eq!(*stroke_width, 7.0);
+        }
+        other => panic!("平移后仍是椭圆，实际 {other:?}"),
+    }
+
+    let line = Annotation::line_from_drag_with_style(
+        Point { x: 10.0, y: 20.0 },
+        Point { x: 90.0, y: 70.0 },
+        style,
+    )
+    .unwrap();
+    let moved_line = line.translated(5, -3);
+    assert_eq!(
+        moved_line,
+        Annotation::Line {
+            from: Point { x: 15.0, y: 17.0 },
+            to: Point { x: 95.0, y: 67.0 },
+            color: style.color,
+            stroke_width: 7.0,
+        }
+    );
+    let (bx, by, bw, bh) = moved_line.bounds();
+    assert!((bx - 10.5).abs() < 1e-4, "直线包围盒含半个描边与抗锯齿余量");
+    assert!((by - 12.5).abs() < 1e-4);
+    assert!((bw - 89.0).abs() < 1e-4);
+    assert!((bh - 59.0).abs() < 1e-4);
+}
+
+#[test]
+fn render_ellipse_changes_only_stroke_band_and_outer_edge_matches_drag_bounds() {
+    let base = solid_frame(80, 60, [255, 255, 255, 255]);
+    let ellipse =
+        Annotation::ellipse_from_drag(Point { x: 10.0, y: 10.0 }, Point { x: 60.0, y: 40.0 })
+            .expect("有效拖动应产生椭圆");
+    let rendered = annotate::render(&base, &[ellipse]).expect("椭圆渲染应成功");
+    assert_eq!(rendered.rgba.len(), base.rgba.len());
+    assert!(
+        changed_pixel_count(&base, &rendered) > 0,
+        "椭圆描边应实际改变像素"
+    );
+
+    assert_ne!(
+        pixel(&rendered, 35, 10),
+        pixel(&base, 35, 10),
+        "上外沿应改变"
+    );
+    assert_ne!(
+        pixel(&rendered, 35, 39),
+        pixel(&base, 35, 39),
+        "下外沿应改变"
+    );
+    assert_ne!(
+        pixel(&rendered, 10, 25),
+        pixel(&base, 10, 25),
+        "左外沿应改变"
+    );
+    assert_ne!(
+        pixel(&rendered, 59, 25),
+        pixel(&base, 59, 25),
+        "右外沿应改变"
+    );
+    assert_eq!(pixel(&rendered, 9, 25), pixel(&base, 9, 25), "左框外不变");
+    assert_eq!(pixel(&rendered, 60, 25), pixel(&base, 60, 25), "右框外不变");
+    assert_eq!(pixel(&rendered, 35, 9), pixel(&base, 35, 9), "上框外不变");
+    assert_eq!(pixel(&rendered, 35, 40), pixel(&base, 35, 40), "下框外不变");
+    assert_eq!(
+        pixel(&rendered, 35, 25),
+        pixel(&base, 35, 25),
+        "椭圆内部不填充"
+    );
+    assert_eq!(
+        pixel(&rendered, 11, 11),
+        pixel(&base, 11, 11),
+        "外接框空角不在描边上"
+    );
+
+    for y in 0..rendered.height {
+        for x in 0..rendered.width {
+            if pixel(&rendered, x, y) != pixel(&base, x, y) {
+                assert!(
+                    (10..60).contains(&x) && (10..40).contains(&y),
+                    "框外像素 ({x},{y}) 不应改变"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn render_tiny_ellipse_uses_outer_bounds_fallback_without_panicking() {
+    let base = solid_frame(40, 40, [255, 255, 255, 255]);
+    let ellipse =
+        Annotation::ellipse_from_drag(Point { x: 10.0, y: 10.0 }, Point { x: 13.0, y: 13.0 })
+            .expect("3×3 椭圆仍应可构造");
+    let rendered = annotate::render(&base, &[ellipse]).expect("小于描边宽的椭圆仍应可渲染");
+    assert!(
+        changed_pixel_count(&base, &rendered) > 0,
+        "退化尺寸退回外接框中心线后仍应可见"
+    );
+    for y in 0..rendered.height {
+        for x in 0..rendered.width {
+            if pixel(&rendered, x, y) != pixel(&base, x, y) {
+                assert!(
+                    (7..17).contains(&x) && (7..17).contains(&y),
+                    "外扩不超过半个描边宽，实际 ({x},{y})"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn render_line_changes_pixels_only_along_shaft_for_horizontal_vertical_and_diagonal() {
+    let base = solid_frame(100, 90, [255, 255, 255, 255]);
+    let cases = [
+        (
+            Point { x: 10.0, y: 20.0 },
+            Point { x: 70.0, y: 20.0 },
+            (30, 20),
+            (30, 30),
+        ),
+        (
+            Point { x: 30.0, y: 10.0 },
+            Point { x: 30.0, y: 70.0 },
+            (30, 40),
+            (45, 40),
+        ),
+        (
+            Point { x: 10.0, y: 70.0 },
+            Point { x: 80.0, y: 20.0 },
+            (45, 45),
+            (45, 60),
+        ),
+    ];
+    for (from, to, on_line, off_line) in cases {
+        let line = Annotation::line_from_drag(from, to).expect("有效拖动应产生直线");
+        let rendered = annotate::render(&base, &[line]).expect("直线渲染应成功");
+        assert!(
+            changed_pixel_count(&base, &rendered) > 0,
+            "直线应实际改变像素"
+        );
+        assert_ne!(
+            pixel(&rendered, on_line.0, on_line.1),
+            pixel(&base, on_line.0, on_line.1),
+            "线段经过处 {on_line:?} 应改变"
+        );
+        assert_eq!(
+            pixel(&rendered, off_line.0, off_line.1),
+            pixel(&base, off_line.0, off_line.1),
+            "线段之外 {off_line:?} 不应改变"
+        );
+        let min_x = from.x.min(to.x) as u32;
+        let max_x = from.x.max(to.x) as u32;
+        let min_y = from.y.min(to.y) as u32;
+        let max_y = from.y.max(to.y) as u32;
+        for y in 0..rendered.height {
+            for x in 0..rendered.width {
+                if pixel(&rendered, x, y) != pixel(&base, x, y) {
+                    assert!(
+                        x + 3 >= min_x && x <= max_x + 3 && y + 3 >= min_y && y <= max_y + 3,
+                        "默认 4px 描边加抗锯齿不应超出端点包围盒余量，实际 ({x},{y})",
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn styled_ellipse_and_line_render_with_selected_color_and_wider_stroke() {
+    let base = solid_frame(100, 80, [255, 255, 255, 255]);
+    let blue_large = AnnotationStyle {
+        color: annotate::Color::rgb(10, 132, 255),
+        size: SizeLevel::Large,
+    };
+    let red_small = AnnotationStyle {
+        color: annotate::Color::rgb(255, 59, 48),
+        size: SizeLevel::Small,
+    };
+    let ellipse = Annotation::ellipse_from_drag_with_style(
+        Point { x: 10.0, y: 10.0 },
+        Point { x: 90.0, y: 70.0 },
+        blue_large,
+    )
+    .unwrap();
+    let small_ellipse = Annotation::ellipse_from_drag_with_style(
+        Point { x: 10.0, y: 10.0 },
+        Point { x: 90.0, y: 70.0 },
+        red_small,
+    )
+    .unwrap();
+    let rendered = annotate::render(&base, &[ellipse]).expect("粗椭圆应可渲染");
+    let small_rendered = annotate::render(&base, &[small_ellipse]).expect("细椭圆应可渲染");
+    let border = pixel(&rendered, 50, 12);
+    assert!(
+        border[2] > border[0] && border[2] > border[1],
+        "椭圆描边应呈现所选蓝色，实际 {border:?}"
+    );
+    assert!(
+        changed_pixel_count(&base, &rendered) > changed_pixel_count(&base, &small_rendered),
+        "7px 描边覆盖应多于 2px"
+    );
+
+    let line = Annotation::line_from_drag_with_style(
+        Point { x: 10.0, y: 40.0 },
+        Point { x: 90.0, y: 40.0 },
+        blue_large,
+    )
+    .unwrap();
+    let small_line = Annotation::line_from_drag_with_style(
+        Point { x: 10.0, y: 40.0 },
+        Point { x: 90.0, y: 40.0 },
+        red_small,
+    )
+    .unwrap();
+    let rendered_line = annotate::render(&base, &[line]).expect("粗直线应可渲染");
+    let small_line_rendered = annotate::render(&base, &[small_line]).expect("细直线应可渲染");
+    let shaft = pixel(&rendered_line, 50, 40);
+    assert!(
+        shaft[2] > shaft[0] && shaft[2] > shaft[1],
+        "直线应呈现所选蓝色，实际 {shaft:?}"
+    );
+    assert!(
+        changed_pixel_count(&base, &rendered_line)
+            > changed_pixel_count(&base, &small_line_rendered),
+        "粗直线覆盖应多于细直线"
+    );
+}
+
+#[test]
+fn ellipse_and_line_share_undo_redo_and_pixel_exact_restore() {
+    let base = solid_frame(100, 80, [255, 255, 255, 255]);
+    let mut session = AnnotationSession::open(base.clone());
+    session.set_color(annotate::Color::rgb(52, 199, 89));
+    session.set_size(SizeLevel::Large);
+    session.set_tool(ToolKind::Ellipse);
+    assert!(session.add_drag(Point { x: 10.0, y: 10.0 }, Point { x: 80.0, y: 50.0 }));
+    session.set_tool(ToolKind::Line);
+    assert!(session.add_drag(Point { x: 10.0, y: 70.0 }, Point { x: 90.0, y: 55.0 }));
+    assert_eq!(session.annotations().len(), 2);
+    let composed = session.compose().expect("椭圆与直线应可合成");
+    assert!(changed_pixel_count(&base, &composed) > 0);
+
+    assert!(session.undo(), "撤销直线");
+    assert_eq!(session.annotations().len(), 1);
+    assert!(matches!(
+        session.annotations()[0],
+        Annotation::Ellipse { .. }
+    ));
+    let only_ellipse = session.compose().expect("剩余椭圆应可合成");
+    assert_eq!(
+        only_ellipse,
+        annotate::render(&base, session.annotations()).unwrap()
+    );
+    assert!(session.undo(), "撤销椭圆");
+    assert!(session.annotations().is_empty());
+    assert_eq!(session.compose().unwrap(), base, "全部撤销后逐像素恢复底图");
+    assert!(session.redo() && session.redo(), "两步都可重做");
+    assert_eq!(
+        session.compose().unwrap(),
+        composed,
+        "重做后输出与撤销前一致"
+    );
+}
+
+#[test]
+fn select_hit_test_and_delete_cover_ellipse_and_line() {
+    let ellipse =
+        Annotation::ellipse_from_drag(Point { x: 10.0, y: 10.0 }, Point { x: 90.0, y: 70.0 })
+            .unwrap();
+    let line =
+        Annotation::line_from_drag(Point { x: 10.0, y: 70.0 }, Point { x: 90.0, y: 10.0 }).unwrap();
+    let annotations = vec![ellipse.clone(), line.clone()];
+    assert_eq!(
+        annotate::tools::hit_test_any(&annotations, Point { x: 50.0, y: 40.0 }),
+        Some(1),
+        "交叉点应命中更上层的直线"
+    );
+    assert_eq!(
+        annotate::tools::hit_test_any(&annotations, Point { x: 50.0, y: 22.0 }),
+        Some(0),
+        "只落在椭圆内部时命中椭圆"
+    );
+    assert_eq!(
+        annotate::tools::hit_test_any(&annotations, Point { x: 90.0, y: 10.0 }),
+        Some(1),
+        "直线端点应可命中"
+    );
+    assert_eq!(
+        annotate::tools::hit_test_any(&annotations, Point { x: 11.0, y: 11.0 }),
+        None,
+        "椭圆外接框空角不命中"
+    );
+    assert_eq!(
+        annotate::tools::hit_test_any(&annotations, Point { x: 2.0, y: 2.0 }),
+        None
+    );
+    assert!(ToolKind::Ellipse.hit_test(&ellipse, Point { x: 50.0, y: 22.0 }));
+    assert!(!ToolKind::Ellipse.hit_test(&ellipse, Point { x: 11.0, y: 11.0 }));
+    assert!(
+        ToolKind::Line.hit_test(&line, Point { x: 50.0, y: 42.0 }),
+        "距线段 2px 在容差内"
+    );
+    assert!(!ToolKind::Line.hit_test(&line, Point { x: 50.0, y: 55.0 }));
+    assert!(ToolKind::Line.hit_test(&line, Point { x: 90.0, y: 10.0 }));
+
+    let base = solid_frame(100, 80, [255, 255, 255, 255]);
+    let mut session = AnnotationSession::open(base.clone());
+    session.set_tool(ToolKind::Ellipse);
+    assert!(session.add_drag(Point { x: 10.0, y: 10.0 }, Point { x: 90.0, y: 70.0 }));
+    session.set_tool(ToolKind::Line);
+    assert!(session.add_drag(Point { x: 10.0, y: 70.0 }, Point { x: 90.0, y: 10.0 }));
+    session.set_tool(ToolKind::Select);
+    assert_eq!(session.select_at(Point { x: 50.0, y: 40.0 }), Some(1));
+    assert_eq!(session.selected_bounds(), Some(line.bounds()));
+    assert!(session.delete_selected(), "应删除选中的直线");
+    assert_eq!(session.annotations().len(), 1);
+    assert_eq!(session.annotations()[0], ellipse);
+    assert_eq!(
+        session.compose().unwrap(),
+        annotate::render(&base, &[ellipse]).unwrap(),
+        "删除只移除目标，椭圆输出不变"
+    );
+    assert!(session.undo(), "撤销删除应恢复两条");
+    assert_eq!(session.annotations().len(), 2);
+    assert!(session.can_redo());
+}

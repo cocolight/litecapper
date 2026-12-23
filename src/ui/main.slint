@@ -531,6 +531,41 @@ component GlyphIcon inherits Rectangle {
         LineTo { x: 19; y: 13; }
     }
 
+    Path {
+        visible: root.kind == "ellipse";
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fit: ImageFit.fill;
+        stroke: root.tint;
+        stroke-width: 2px;
+        MoveTo { x: 4; y: 12; }
+        ArcTo { x: 20; y: 12; radius-x: 8; radius-y: 7; }
+        ArcTo { x: 4; y: 12; radius-x: 8; radius-y: 7; }
+    }
+
+    Path {
+        visible: root.kind == "line";
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fit: ImageFit.fill;
+        stroke: root.tint;
+        stroke-width: 2.2px;
+        MoveTo { x: 4; y: 20; }
+        LineTo { x: 20; y: 4; }
+    }
+
     Text {
         visible: root.kind == "text";
         text: "T";
@@ -822,6 +857,8 @@ component ActionButton inherits Rectangle {
     in property <string> tooltip;
     in property <bool> enabled: true;
     in property <bool> primary: false;
+    // 窄视口紧凑模式：只留图标与悬停提示，宽度由宿主压到 36px。
+    in property <bool> compact: false;
     callback clicked();
     height: 36px;
     border-radius: 8px;
@@ -831,9 +868,9 @@ component ActionButton inherits Rectangle {
 
     HorizontalLayout {
         alignment: center;
-        spacing: 5px;
-        padding-left: 8px;
-        padding-right: 8px;
+        spacing: root.compact ? 0px : 5px;
+        padding-left: root.compact ? 10px : 8px;
+        padding-right: root.compact ? 10px : 8px;
         // 图标容器和文字框都占满按钮高度，图标用固定偏移居中，避免 15px 图标与文字视觉错行。
         Rectangle {
             width: 16px;
@@ -848,7 +885,7 @@ component ActionButton inherits Rectangle {
                 tint: root.enabled ? #ffffff : #667085;
             }
         }
-        Text {
+        if !root.compact : Text {
             height: parent.height;
             text: root.label;
             color: root.enabled ? #ffffff : #667085;
@@ -936,6 +973,7 @@ component SizeChoice inherits Rectangle {
 component AnnotationToolbar inherits Rectangle {
     in property <int> active-tool: 0;
     in property <bool> show-move-tool: false;
+    in property <bool> compact: false;
     in property <int> color-index: 0;
     in property <int> size-index: 1;
     in property <bool> can-undo: false;
@@ -1029,12 +1067,27 @@ component AnnotationToolbar inherits Rectangle {
                     clicked => { root.tool-changed(0); }
                 }
                 IconToolButton {
+                    glyph: "ellipse";
+                    tooltip: "椭圆 (E)";
+                    enabled: !root.text-editing;
+                    active: root.active-tool == 8;
+                    clicked => { root.tool-changed(8); }
+                }
+                IconToolButton {
+                    glyph: "line";
+                    tooltip: "直线 (L)";
+                    enabled: !root.text-editing;
+                    active: root.active-tool == 9;
+                    clicked => { root.tool-changed(9); }
+                }
+                IconToolButton {
                     glyph: "arrow";
                     tooltip: "箭头 (A)";
                     enabled: !root.text-editing;
                     active: root.active-tool == 1;
                     clicked => { root.tool-changed(1); }
                 }
+                ToolDivider { }
                 IconToolButton {
                     glyph: "text";
                     tooltip: "文字 (T)";
@@ -1091,7 +1144,8 @@ component AnnotationToolbar inherits Rectangle {
                     label: "复制";
                     tooltip: "复制到剪贴板，不保存文件 (Ctrl+C / Enter)";
                     primary: true;
-                    width: 72px;
+                    compact: root.compact;
+                    width: root.compact ? 36px : 72px;
                     enabled: !root.text-editing && !root.output-busy;
                     clicked => { root.copy-requested(); }
                 }
@@ -1099,7 +1153,8 @@ component AnnotationToolbar inherits Rectangle {
                     glyph: "save";
                     label: "保存";
                     tooltip: "保存 PNG 到设置目录 (Ctrl+S)";
-                    width: 72px;
+                    compact: root.compact;
+                    width: root.compact ? 36px : 72px;
                     enabled: !root.text-editing && !root.output-busy;
                     clicked => { root.save-requested(); }
                 }
@@ -1107,7 +1162,8 @@ component AnnotationToolbar inherits Rectangle {
                     glyph: "pin";
                     label: "贴图";
                     tooltip: "把当前结果贴到桌面";
-                    width: 72px;
+                    compact: root.compact;
+                    width: root.compact ? 36px : 72px;
                     enabled: !root.text-editing && !root.output-busy;
                     clicked => { root.pin-requested(); }
                 }
@@ -1314,9 +1370,11 @@ export component RegionOverlay inherits Window {
     in-out property <length> drag-end-y: 0px;
     in-out property <length> toolbar-x: 0px;
     in-out property <length> toolbar-y: 0px;
-    in-out property <length> toolbar-width: 800px;
+    in-out property <length> toolbar-width: 880px;
     in-out property <length> toolbar-height: 90px;
     in-out property <bool> toolbar-manual: false;
+    // 视口不足 896 逻辑像素时由 Rust 切换为紧凑工具栏（仅输出按钮隐藏文字）。
+    in-out property <bool> toolbar-compact: false;
     in-out property <length> draft-status-y: 0px;
     in-out property <bool> resizing: false;
     in-out property <string> size-label-text: "";
@@ -1358,6 +1416,50 @@ export component RegionOverlay inherits Window {
 
     pure function preview-stroke-width() -> length {
         (root.annotation-stroke-width * root.annotation-view-scale()) * 1px
+    }
+
+    // 椭圆与直线实时预览的几何：单位均为遮罩内逻辑像素，与最终渲染使用同一归一化与内缩规则。
+    pure function drag-left() -> float {
+        min(root.drag-start-x, root.drag-end-x) / 1px
+    }
+
+    pure function drag-top() -> float {
+        min(root.drag-start-y, root.drag-end-y) / 1px
+    }
+
+    pure function drag-width() -> float {
+        abs(root.drag-end-x - root.drag-start-x) / 1px
+    }
+
+    pure function drag-height() -> float {
+        abs(root.drag-end-y - root.drag-start-y) / 1px
+    }
+
+    pure function preview-stroke-px() -> float {
+        root.annotation-stroke-width * root.annotation-view-scale()
+    }
+
+    pure function ellipse-inset() -> float {
+        let sw = root.preview-stroke-px();
+        let w = root.drag-width();
+        let h = root.drag-height();
+        (w > sw && h > sw) ? sw / 2 : 0
+    }
+
+    pure function ellipse-rx() -> float {
+        max(0.001, root.drag-width() / 2 - root.ellipse-inset())
+    }
+
+    pure function ellipse-ry() -> float {
+        max(0.001, root.drag-height() / 2 - root.ellipse-inset())
+    }
+
+    pure function ellipse-cx() -> float {
+        root.drag-left() + root.drag-width() / 2
+    }
+
+    pure function ellipse-cy() -> float {
+        root.drag-top() + root.drag-height() / 2
     }
 
     pure function arrow-length() -> float {
@@ -1482,6 +1584,8 @@ export component RegionOverlay inherits Window {
                     let key = event.text;
                     if (key == "v" || key == "V") { root.annotation-tool-changed(6); return accept; }
                     if (key == "r" || key == "R") { root.annotation-tool-changed(0); return accept; }
+                    if (key == "e" || key == "E") { root.annotation-tool-changed(8); return accept; }
+                    if (key == "l" || key == "L") { root.annotation-tool-changed(9); return accept; }
                     if (key == "a" || key == "A") { root.annotation-tool-changed(1); return accept; }
                     if (key == "t" || key == "T") { root.annotation-tool-changed(2); return accept; }
                     if (key == "m" || key == "M") { root.annotation-tool-changed(3); return accept; }
@@ -1696,6 +1800,41 @@ export component RegionOverlay inherits Window {
             border-width: 2px;
             border-color: #4da6ff;
             background: rgba(77, 166, 255, 0.12);
+        }
+        // 椭圆预览：描边中心线向内收半个预览描边宽，与 tiny-skia 输出外沿一致。
+        Path {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            viewbox-x: 0;
+            viewbox-y: 0;
+            viewbox-width: parent.width / 1px;
+            viewbox-height: parent.height / 1px;
+            fit: ImageFit.fill;
+            visible: (root.dragging || root.preview-pending) && root.active-tool == 8;
+            stroke: root.annotation-color;
+            stroke-width: root.preview-stroke-width();
+            MoveTo { x: root.ellipse-cx() - root.ellipse-rx(); y: root.ellipse-cy(); }
+            ArcTo { x: root.ellipse-cx() + root.ellipse-rx(); y: root.ellipse-cy(); radius-x: root.ellipse-rx(); radius-y: root.ellipse-ry(); }
+            ArcTo { x: root.ellipse-cx() - root.ellipse-rx(); y: root.ellipse-cy(); radius-x: root.ellipse-rx(); radius-y: root.ellipse-ry(); }
+        }
+        // 直线预览：从按下点到当前点，无箭头头部。
+        Path {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            viewbox-x: 0;
+            viewbox-y: 0;
+            viewbox-width: parent.width / 1px;
+            viewbox-height: parent.height / 1px;
+            fit: ImageFit.fill;
+            visible: (root.dragging || root.preview-pending) && root.active-tool == 9;
+            stroke: root.annotation-color;
+            stroke-width: root.preview-stroke-width();
+            MoveTo { x: root.drag-start-x / 1px; y: root.drag-start-y / 1px; }
+            LineTo { x: root.drag-end-x / 1px; y: root.drag-end-y / 1px; }
         }
         text-editor := LineEdit {
             x: root.text-editor-x();
@@ -1950,6 +2089,7 @@ export component RegionOverlay inherits Window {
         visible: root.editing;
         floating: true;
         show-move-tool: true;
+        compact: root.toolbar-compact;
         active-tool: root.active-tool;
         color-index: root.color-index;
         size-index: root.size-index;
@@ -2067,6 +2207,50 @@ export component AnnotationEditor inherits Window {
     // 底图物理像素描边宽度换算为屏幕逻辑像素，使橡皮筋预览粗细与最终合成一致。
     pure function preview-stroke-width() -> length {
         (root.annotation-stroke-width * root.image-to-view-scale()) * 1px
+    }
+
+    // 椭圆与直线实时预览的几何：单位均为画布逻辑像素，与最终渲染使用同一归一化与内缩规则。
+    pure function drag-left() -> float {
+        min(root.drag-start-x, root.drag-end-x) / 1px
+    }
+
+    pure function drag-top() -> float {
+        min(root.drag-start-y, root.drag-end-y) / 1px
+    }
+
+    pure function drag-width() -> float {
+        abs(root.drag-end-x - root.drag-start-x) / 1px
+    }
+
+    pure function drag-height() -> float {
+        abs(root.drag-end-y - root.drag-start-y) / 1px
+    }
+
+    pure function preview-stroke-px() -> float {
+        root.annotation-stroke-width * root.image-to-view-scale()
+    }
+
+    pure function ellipse-inset() -> float {
+        let sw = root.preview-stroke-px();
+        let w = root.drag-width();
+        let h = root.drag-height();
+        (w > sw && h > sw) ? sw / 2 : 0
+    }
+
+    pure function ellipse-rx() -> float {
+        max(0.001, root.drag-width() / 2 - root.ellipse-inset())
+    }
+
+    pure function ellipse-ry() -> float {
+        max(0.001, root.drag-height() / 2 - root.ellipse-inset())
+    }
+
+    pure function ellipse-cx() -> float {
+        root.drag-left() + root.drag-width() / 2
+    }
+
+    pure function ellipse-cy() -> float {
+        root.drag-top() + root.drag-height() / 2
     }
 
     // image-fit: contain 时图像在画布内的逻辑留边偏移，供选中高亮定位。
@@ -2222,6 +2406,8 @@ export component AnnotationEditor inherits Window {
                 let key = event.text;
                 if (key == "v" || key == "V") { root.tool-changed(6); return accept; }
                 if (key == "r" || key == "R") { root.tool-changed(0); return accept; }
+                if (key == "e" || key == "E") { root.tool-changed(8); return accept; }
+                if (key == "l" || key == "L") { root.tool-changed(9); return accept; }
                 if (key == "a" || key == "A") { root.tool-changed(1); return accept; }
                 if (key == "t" || key == "T") { root.tool-changed(2); return accept; }
                 if (key == "m" || key == "M") { root.tool-changed(3); return accept; }
@@ -2252,6 +2438,7 @@ export component AnnotationEditor inherits Window {
             has-selection: root.has-selection;
             output-busy: root.output-busy;
             text-editing: root.has-text-anchor;
+            compact: root.width < 880px;
             tool-changed(index) => { root.tool-changed(index); }
             color-changed(index) => { root.color-changed(index); }
             size-changed(index) => { root.size-changed(index); }
@@ -2319,6 +2506,42 @@ export component AnnotationEditor inherits Window {
                 LineTo { x: root.arrow-left-x(); y: root.arrow-left-y(); }
                 LineTo { x: root.arrow-right-x(); y: root.arrow-right-y(); }
                 Close { }
+            }
+
+            // 椭圆预览：描边中心线向内收半个预览描边宽，与 tiny-skia 输出外沿一致。
+            Path {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: parent.width / 1px;
+                viewbox-height: parent.height / 1px;
+                fit: ImageFit.fill;
+                visible: (root.dragging || root.preview-pending) && root.active-tool == 8;
+                stroke: root.annotation-color;
+                stroke-width: root.preview-stroke-width();
+                MoveTo { x: root.ellipse-cx() - root.ellipse-rx(); y: root.ellipse-cy(); }
+                ArcTo { x: root.ellipse-cx() + root.ellipse-rx(); y: root.ellipse-cy(); radius-x: root.ellipse-rx(); radius-y: root.ellipse-ry(); }
+                ArcTo { x: root.ellipse-cx() - root.ellipse-rx(); y: root.ellipse-cy(); radius-x: root.ellipse-rx(); radius-y: root.ellipse-ry(); }
+            }
+            // 直线预览：从按下点到当前点，无箭头头部。
+            Path {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: parent.width / 1px;
+                viewbox-height: parent.height / 1px;
+                fit: ImageFit.fill;
+                visible: (root.dragging || root.preview-pending) && root.active-tool == 9;
+                stroke: root.annotation-color;
+                stroke-width: root.preview-stroke-width();
+                MoveTo { x: root.drag-start-x / 1px; y: root.drag-start-y / 1px; }
+                LineTo { x: root.drag-end-x / 1px; y: root.drag-end-y / 1px; }
             }
 
             // 选中高亮：仅在预览层显示，不进入导出图。

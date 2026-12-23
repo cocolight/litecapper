@@ -158,6 +158,20 @@ pub enum Annotation {
         color: Color,
         stroke_width: f32,
     },
+    Ellipse {
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        color: Color,
+        stroke_width: f32,
+    },
+    Line {
+        from: Point,
+        to: Point,
+        color: Color,
+        stroke_width: f32,
+    },
     Arrow {
         from: Point,
         to: Point,
@@ -213,6 +227,38 @@ impl Annotation {
                 y: y + dy,
                 width: *width,
                 height: *height,
+                color: *color,
+                stroke_width: *stroke_width,
+            },
+            Self::Ellipse {
+                x,
+                y,
+                width,
+                height,
+                color,
+                stroke_width,
+            } => Self::Ellipse {
+                x: x + dx,
+                y: y + dy,
+                width: *width,
+                height: *height,
+                color: *color,
+                stroke_width: *stroke_width,
+            },
+            Self::Line {
+                from,
+                to,
+                color,
+                stroke_width,
+            } => Self::Line {
+                from: Point {
+                    x: from.x + dx,
+                    y: from.y + dy,
+                },
+                to: Point {
+                    x: to.x + dx,
+                    y: to.y + dy,
+                },
                 color: *color,
                 stroke_width: *stroke_width,
             },
@@ -336,6 +382,52 @@ impl Annotation {
         })
     }
 
+    /// 由拖动起止点构造椭圆；外接框宽或高为 0 时返回 `None`。
+    pub fn ellipse_from_drag(start: Point, end: Point) -> Option<Self> {
+        Self::ellipse_from_drag_with_style(start, end, AnnotationStyle::default())
+    }
+
+    /// 按指定样式构造椭圆；`x/y/width/height` 为归一化外接框，也是描边外沿。
+    pub fn ellipse_from_drag_with_style(
+        start: Point,
+        end: Point,
+        style: AnnotationStyle,
+    ) -> Option<Self> {
+        let (x, y, width, height) = drag_rect(start, end)?;
+        Some(Annotation::Ellipse {
+            x,
+            y,
+            width,
+            height,
+            color: style.color,
+            stroke_width: style.size.stroke_width(),
+        })
+    }
+
+    /// 由拖动起止点构造直线；起止距离小于 1 物理像素时返回 `None`。
+    pub fn line_from_drag(start: Point, end: Point) -> Option<Self> {
+        Self::line_from_drag_with_style(start, end, AnnotationStyle::default())
+    }
+
+    /// 按指定样式构造直线，保留拖动方向与原始端点，不做角度吸附。
+    pub fn line_from_drag_with_style(
+        start: Point,
+        end: Point,
+        style: AnnotationStyle,
+    ) -> Option<Self> {
+        let dx = end.x - start.x;
+        let dy = end.y - start.y;
+        if (dx * dx + dy * dy).sqrt() < 1.0 {
+            return None;
+        }
+        Some(Annotation::Line {
+            from: start,
+            to: end,
+            color: style.color,
+            stroke_width: style.size.stroke_width(),
+        })
+    }
+
     /// 在锚点处构造文字标注；空白内容返回 `None`。
     pub fn text_at(point: Point, content: &str) -> Option<Self> {
         Self::text_at_with_style(point, content, AnnotationStyle::default())
@@ -424,6 +516,13 @@ impl Annotation {
                 height,
                 ..
             }
+            | Annotation::Ellipse {
+                x,
+                y,
+                width,
+                height,
+                ..
+            }
             | Annotation::Mosaic {
                 x,
                 y,
@@ -438,6 +537,20 @@ impl Annotation {
                 height,
                 ..
             } => (*x, *y, *width, *height),
+            Annotation::Line {
+                from,
+                to,
+                stroke_width,
+                ..
+            } => {
+                let pad = stroke_width / 2.0 + 1.0;
+                (
+                    from.x.min(to.x) - pad,
+                    from.y.min(to.y) - pad,
+                    (from.x - to.x).abs() + pad * 2.0,
+                    (from.y - to.y).abs() + pad * 2.0,
+                )
+            }
             Annotation::Arrow {
                 from,
                 to,

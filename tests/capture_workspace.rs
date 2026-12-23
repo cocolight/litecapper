@@ -1,9 +1,10 @@
 // 区域截图编辑草稿与悬浮工具栏定位的纯逻辑测试。
 
-use litecapper::annotate::{Point, ToolKind};
+use litecapper::annotate::{Annotation, Point, ToolKind};
 use litecapper::app::capture_workspace::{
-    RegionDraft, ToolbarDrag, ToolbarPlacement, clamp_toolbar_position, drag_toolbar_position,
-    place_toolbar, place_toolbar_status_y, preview_logical_selection, resolve_toolbar,
+    RegionDraft, TOOLBAR_COMPACT_SIZE, TOOLBAR_WIDE_MIN_VIEWPORT_WIDTH, TOOLBAR_WIDE_SIZE,
+    ToolbarDrag, ToolbarPlacement, clamp_toolbar_position, drag_toolbar_position, place_toolbar,
+    place_toolbar_status_y, preview_logical_selection, resolve_toolbar, toolbar_size_for_viewport,
 };
 use litecapper::capture::Frame;
 use litecapper::region::{RegionError, Selection};
@@ -911,4 +912,267 @@ fn toolbar_status_stays_visible_when_toolbar_dragged_to_top_or_bottom() {
         302.0,
         "空间足够时沿用选区内的原有方向"
     );
+}
+#[test]
+fn toolbar_size_uses_full_labels_when_viewport_fits_and_compact_on_narrow_screens() {
+    assert_eq!(TOOLBAR_WIDE_SIZE, (880.0, 90.0));
+    assert_eq!(TOOLBAR_COMPACT_SIZE, (760.0, 90.0));
+    assert_eq!(TOOLBAR_WIDE_MIN_VIEWPORT_WIDTH, 896.0);
+    assert_eq!(
+        toolbar_size_for_viewport((1920.0, 1080.0)),
+        TOOLBAR_WIDE_SIZE
+    );
+    assert_eq!(
+        toolbar_size_for_viewport((1440.0, 823.0)),
+        TOOLBAR_WIDE_SIZE
+    );
+    assert_eq!(
+        toolbar_size_for_viewport((896.0, 600.0)),
+        TOOLBAR_WIDE_SIZE,
+        "刚好放下 880 加两侧边距"
+    );
+    assert_eq!(
+        toolbar_size_for_viewport((895.0, 600.0)),
+        TOOLBAR_COMPACT_SIZE
+    );
+    assert_eq!(
+        toolbar_size_for_viewport((800.0, 600.0)),
+        TOOLBAR_COMPACT_SIZE
+    );
+    assert_eq!(
+        toolbar_size_for_viewport((f32::NAN, 600.0)),
+        TOOLBAR_COMPACT_SIZE
+    );
+    assert_eq!(
+        toolbar_size_for_viewport((f32::INFINITY, 600.0)),
+        TOOLBAR_COMPACT_SIZE,
+        "非有限视口回退紧凑版"
+    );
+    assert_eq!(
+        toolbar_size_for_viewport((320.0, 600.0)),
+        TOOLBAR_COMPACT_SIZE
+    );
+}
+
+#[test]
+fn wide_and_compact_toolbars_stay_inside_workspace_and_status_bar_stays_visible() {
+    let selections = [
+        Selection {
+            x: 0.0,
+            y: 0.0,
+            width: 1440.0,
+            height: 840.0,
+        },
+        Selection {
+            x: 100.0,
+            y: 650.0,
+            width: 300.0,
+            height: 150.0,
+        },
+        Selection {
+            x: 1080.0,
+            y: 90.0,
+            width: 320.0,
+            height: 180.0,
+        },
+        Selection {
+            x: 680.0,
+            y: 420.0,
+            width: 100.0,
+            height: 80.0,
+        },
+    ];
+    for viewport in [
+        (1440.0, 823.0),
+        (1920.0, 1040.0),
+        (896.0, 500.0),
+        (895.0, 600.0),
+        (800.0, 600.0),
+    ] {
+        let size = toolbar_size_for_viewport(viewport);
+        assert_eq!(size.1, 90.0, "容量策略不改变高度");
+        for selection in selections {
+            if selection.x + selection.width > viewport.0
+                || selection.y + selection.height > viewport.1
+            {
+                continue;
+            }
+            let placed = place_toolbar(selection, viewport, size, 8.0, 8.0);
+            assert!(
+                placed.x >= 8.0 && placed.x + placed.width <= viewport.0 - 8.0 + 0.001,
+                "横向不溢出 {viewport:?}: {placed:?}"
+            );
+            assert!(
+                placed.y >= 8.0 && placed.y + placed.height <= viewport.1 - 8.0 + 0.001,
+                "纵向不压任务栏 {viewport:?}: {placed:?}"
+            );
+            assert_eq!((placed.width, placed.height), size);
+            let status_y = place_toolbar_status_y(placed, selection, viewport, 8.0);
+            assert!(
+                status_y >= 8.0 && status_y + 24.0 <= viewport.1 - 8.0 + 0.001,
+                "状态条完整可见 {viewport:?}: {status_y}"
+            );
+            assert!(
+                status_y + 24.0 <= placed.y + 0.001 || status_y >= placed.y + placed.height - 0.001,
+                "状态条不压工具栏"
+            );
+        }
+    }
+}
+
+#[test]
+fn dragging_and_manual_placement_clamp_actual_wide_and_compact_sizes() {
+    for viewport in [(1440.0, 823.0), (800.0, 600.0), (895.0, 600.0)] {
+        let size = toolbar_size_for_viewport(viewport);
+        let drag = ToolbarDrag::begin((100.0, 100.0), (120.0, 110.0));
+        for pointer in [(9999.0, 9999.0), (-9999.0, -9999.0)] {
+            let dragged = drag_toolbar_position(drag, pointer, size, viewport, 8.0);
+            assert!(
+                dragged.0 >= 8.0 && dragged.0 + size.0 <= viewport.0 - 8.0 + 0.001,
+                "拖动后横向仍完整在工作区 {viewport:?}: {dragged:?}"
+            );
+            assert!(
+                dragged.1 >= 8.0 && dragged.1 + size.1 <= viewport.1 - 8.0 + 0.001,
+                "拖动后纵向仍完整在工作区 {viewport:?}: {dragged:?}"
+            );
+        }
+        let clamped = clamp_toolbar_position((9999.0, 9999.0), size, viewport, 8.0);
+        assert!((clamped.0 - (viewport.0 - size.0 - 8.0)).abs() < 0.001);
+        assert!((clamped.1 - (viewport.1 - size.1 - 8.0)).abs() < 0.001);
+
+        let selection = Selection {
+            x: 40.0,
+            y: 40.0,
+            width: 200.0,
+            height: 120.0,
+        };
+        let automatic = place_toolbar(selection, viewport, size, 8.0, 8.0);
+        let manual = resolve_toolbar(automatic, Some((9999.0, 9999.0)), viewport, 8.0);
+        assert_eq!(manual.placement, ToolbarPlacement::Manual);
+        assert_eq!(
+            (manual.width, manual.height),
+            size,
+            "手动摆放沿用当前容量尺寸"
+        );
+        assert!(manual.x >= 8.0 && manual.x + manual.width <= viewport.0 - 8.0 + 0.001);
+        assert!(manual.y >= 8.0 && manual.y + manual.height <= viewport.1 - 8.0 + 0.001);
+    }
+}
+
+#[test]
+fn ellipse_and_line_are_screen_anchored_across_region_move_and_resize() {
+    let frozen = gradient_frame(40, 30);
+    let selection = Selection {
+        x: 5.0,
+        y: 5.0,
+        width: 30.0,
+        height: 20.0,
+    };
+    let mut draft = RegionDraft::from_frozen(&frozen, selection, 1.0).expect("有效选区");
+    draft.set_color(litecapper::annotate::Color::rgb(52, 199, 89));
+    draft.set_tool(ToolKind::Ellipse);
+    assert!(draft.add_drag(Point { x: 3.0, y: 3.0 }, Point { x: 15.0, y: 10.0 }));
+    draft.set_tool(ToolKind::Line);
+    assert!(draft.add_drag(Point { x: 4.0, y: 12.0 }, Point { x: 20.0, y: 8.0 }));
+    let original_annotations = draft.annotations().to_vec();
+    let original = draft.compose().expect("初始草稿可合成");
+
+    // 整区移动：预览与提交后同一屏幕像素的底图和标注保持原位。
+    assert!(draft.begin_move((10.0, 10.0)));
+    let moved = draft.update_move((14.0, 13.0), (40, 30)).expect("移动预览");
+    assert_eq!(
+        moved,
+        litecapper::region::Region {
+            x: 9,
+            y: 8,
+            width: 30,
+            height: 20
+        }
+    );
+    let preview = draft.preview_compose().expect("移动预览可合成");
+    assert_eq!((preview.width, preview.height), (30, 20));
+    for y in 3..20u32 {
+        for x in 4..30u32 {
+            assert_eq!(
+                pixel(&preview, x - 4, y - 3),
+                pixel(&original, x, y),
+                "椭圆与直线应随屏幕内容保持原位"
+            );
+        }
+    }
+    assert!(draft.commit_move());
+    for (old, new) in original_annotations.iter().zip(draft.annotations()) {
+        assert_eq!(
+            new,
+            &old.translated(-4, -3),
+            "选区向右下移动后本地坐标按物理像素反向平移"
+        );
+    }
+    assert!(draft.undo());
+    assert_eq!(draft.annotations(), original_annotations.as_slice());
+    assert_eq!(
+        draft.region(),
+        litecapper::region::Region {
+            x: 5,
+            y: 5,
+            width: 30,
+            height: 20
+        }
+    );
+    assert!(draft.redo());
+    assert_eq!(draft.region(), moved);
+    assert!(draft.undo(), "回到移动前再做调整，便于与初始画面逐像素对比");
+
+    // 调整西边：选区向左扩 3 像素，标注本地坐标右移 3，原屏幕像素内容不变。
+    let before_resize = draft.compose().expect("移动后仍可合成");
+    assert_eq!(before_resize.rgba, original.rgba);
+    assert!(draft.begin_resize(litecapper::region::ResizeHandle::West));
+    let resized = draft
+        .update_resize((2.0, 0.0), (40, 30), (1, 1))
+        .expect("调整预览");
+    assert_eq!(
+        resized,
+        litecapper::region::Region {
+            x: 2,
+            y: 5,
+            width: 33,
+            height: 20
+        }
+    );
+    assert!(draft.commit_resize());
+    let after_resize = draft.compose().expect("调整后可合成");
+    assert_eq!((after_resize.width, after_resize.height), (33, 20));
+    for y in 0..20u32 {
+        for x in 0..30u32 {
+            assert_eq!(
+                pixel(&after_resize, x + 3, y),
+                pixel(&before_resize, x, y),
+                "扩大选区不应让椭圆或直线漂移"
+            );
+        }
+    }
+    let resized_annotations = draft.annotations().to_vec();
+    assert!(
+        matches!(&resized_annotations[0], Annotation::Ellipse { x, y, .. } if *x == 6.0 && *y == 3.0)
+    );
+    assert!(
+        matches!(&resized_annotations[1], Annotation::Line { from, to, .. } if from.x == 7.0 && to.x == 23.0)
+    );
+    assert!(draft.undo());
+    assert_eq!(
+        draft.annotations(),
+        original_annotations.as_slice(),
+        "撤销调整回到调整前的标注"
+    );
+    assert_eq!(
+        draft.region(),
+        litecapper::region::Region {
+            x: 5,
+            y: 5,
+            width: 30,
+            height: 20
+        }
+    );
+    assert!(draft.redo());
+    assert_eq!(draft.annotations(), resized_annotations.as_slice());
 }

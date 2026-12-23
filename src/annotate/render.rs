@@ -32,6 +32,20 @@ pub fn render(base: &Frame, annotations: &[Annotation]) -> Result<Frame, Annotat
                 color,
                 stroke_width,
             } => draw_rect(&mut pixmap, *x, *y, *width, *height, *color, *stroke_width),
+            Annotation::Ellipse {
+                x,
+                y,
+                width,
+                height,
+                color,
+                stroke_width,
+            } => draw_ellipse(&mut pixmap, *x, *y, *width, *height, *color, *stroke_width),
+            Annotation::Line {
+                from,
+                to,
+                color,
+                stroke_width,
+            } => draw_line(&mut pixmap, *from, *to, *color, *stroke_width),
             Annotation::Arrow {
                 from,
                 to,
@@ -210,6 +224,63 @@ fn draw_rect(
         Transform::identity(),
         None,
     );
+}
+
+/// 椭圆描边：中心线向内收半个描边宽，使描边外沿与拖动外接框一致；过小时退回外接框。
+fn draw_ellipse(
+    pixmap: &mut Pixmap,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    color: Color,
+    stroke: f32,
+) {
+    if width <= 0.0 || height <= 0.0 || !width.is_finite() || !height.is_finite() {
+        return;
+    }
+    let (rx, ry) = if width > stroke && height > stroke {
+        ((width - stroke) / 2.0, (height - stroke) / 2.0)
+    } else {
+        (width / 2.0, height / 2.0)
+    };
+    let center_x = x + width / 2.0;
+    let center_y = y + height / 2.0;
+    let Some(oval) = Rect::from_xywh(center_x - rx, center_y - ry, rx * 2.0, ry * 2.0) else {
+        return;
+    };
+    let mut builder = PathBuilder::new();
+    builder.push_oval(oval);
+    if let Some(path) = builder.finish() {
+        pixmap.stroke_path(
+            &path,
+            &stroke_paint(color),
+            &stroke_style(stroke),
+            Transform::identity(),
+            None,
+        );
+    }
+}
+
+/// 直线段描边：不画箭头头部、不加填充，端点即拖动起止点。
+fn draw_line(pixmap: &mut Pixmap, from: Point, to: Point, color: Color, stroke_width: f32) {
+    let dx = to.x - from.x;
+    let dy = to.y - from.y;
+    if (dx * dx + dy * dy).sqrt() < 1.0 {
+        return;
+    }
+    let mut line = PathBuilder::new();
+    line.move_to(from.x, from.y);
+    line.line_to(to.x, to.y);
+    if let Some(path) = line.finish() {
+        pixmap.stroke_path(
+            &path,
+            &stroke_paint(color),
+            &stroke_style(stroke_width),
+            Transform::identity(),
+            None,
+        );
+    }
 }
 
 fn draw_number(
