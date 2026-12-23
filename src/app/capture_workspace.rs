@@ -458,12 +458,26 @@ impl RegionDraft {
     }
 }
 
+/// 把预览帧对应的物理区域放回遮罩逻辑坐标，缩放只取该帧自己的抓屏元数据。
+///
+/// 全屏遮罩在 `show()` 前发布首帧时，窗口后端仍可能报告占位 DPI；此时不能用窗口增量做换算。
+/// 冻结底图与异步合成帧均携带抓屏缩放因子，初始预览和标注后的重渲染共用这一来源。
+pub fn preview_logical_selection(preview: &Frame, region: Region) -> Selection {
+    let scale = if preview.scale_factor.is_finite() && preview.scale_factor > 0.0 {
+        preview.scale_factor
+    } else {
+        1.0
+    };
+    region.to_selection(scale)
+}
+
 /// 悬浮工具栏相对选区的首选位置。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolbarPlacement {
     Below,
     Above,
     InsideBottom,
+    Manual,
 }
 
 /// 工具栏在遮罩逻辑坐标系中的矩形。
@@ -514,6 +528,147 @@ fn clamp_axis(value: f32, size: f32, extent: f32, margin: f32) -> f32 {
     let low = margin.min((extent - size).max(0.0));
     let high = (extent - size - margin).max(low);
     value.clamp(low, high)
+}
+
+/// 工具栏固定尺寸与可用工作区；手动位置仍使用同一尺寸和 8px 可见边距。
+fn finite_extent(value: f32) -> f32 {
+    if value.is_finite() && value > 0.0 {
+        value
+    } else {
+        0.0
+    }
+}
+
+/// 将工具栏左上角夹进可见工作区；工具栏比视口还大时优先保留左上角可用区域。
+pub fn clamp_toolbar_position(
+    position: (f32, f32),
+    size: (f32, f32),
+    viewport: (f32, f32),
+    margin: f32,
+) -> (f32, f32) {
+    let margin = if margin.is_finite() {
+        margin.max(0.0)
+    } else {
+        0.0
+    };
+    let width = finite_extent(size.0);
+    let height = finite_extent(size.1);
+    let vw = finite_extent(viewport.0);
+    let vh = finite_extent(viewport.1);
+    let x = if position.0.is_finite() {
+        position.0
+    } else {
+        margin
+    };
+    let y = if position.1.is_finite() {
+        position.1
+    } else {
+        margin
+    };
+    (
+        clamp_axis(x, width, vw, margin),
+        clamp_axis(y, height, vh, margin),
+    )
+}
+
+/// 本次按住握把时保持的起始位置与抓取偏移。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ToolbarDrag {
+    pub start_position: (f32, f32),
+    pub grab_offset: (f32, f32),
+}
+
+impl ToolbarDrag {
+    /// 按下时记录抓取偏移；后续移动与松手都用同一偏移换算，避免逐次增量累计漂移。
+    pub fn begin(toolbar_position: (f32, f32), pointer: (f32, f32)) -> Self {
+        Self {
+            start_position: toolbar_position,
+            grab_offset: (
+                pointer.0 - toolbar_position.0,
+                pointer.1 - toolbar_position.1,
+            ),
+        }
+    }
+}
+
+/// 按住握把期间，工具栏左上角始终等于当前指针减去抓取偏移，再夹进可见工作区。
+pub fn drag_toolbar_position(
+    drag: ToolbarDrag,
+    pointer: (f32, f32),
+    size: (f32, f32),
+    viewport: (f32, f32),
+    margin: f32,
+) -> (f32, f32) {
+    let desired = if pointer.0.is_finite()
+        && pointer.1.is_finite()
+        && drag.grab_offset.0.is_finite()
+        && drag.grab_offset.1.is_finite()
+    {
+        (
+            pointer.0 - drag.grab_offset.0,
+            pointer.1 - drag.grab_offset.1,
+        )
+    } else {
+        drag.start_position
+    };
+    clamp_toolbar_position(desired, size, viewport, margin)
+}
+
+/// 手动摆放优先于自动候选；选区移动、缩放或撤销后仍保留同一绝对位置。
+pub fn resolve_toolbar(
+    automatic: ToolbarRect,
+    manual_position: Option<(f32, f32)>,
+    viewport: (f32, f32),
+    margin: f32,
+) -> ToolbarRect {
+    let Some(position) = manual_position else {
+        return automatic;
+    };
+    let (x, y) = clamp_toolbar_position(
+        position,
+        (automatic.width, automatic.height),
+        viewport,
+        margin,
+    );
+    ToolbarRect {
+        x,
+        y,
+        width: automatic.width,
+        height: automatic.height,
+        placement: ToolbarPlacement::Manual,
+    }
+}
+
+/// 工具栏贴附状态条高度；位置由下方函数计算，Slint 只负责绘制。
+pub const DRAFT_STATUS_HEIGHT: f32 = 24.0;
+
+/// 状态条跟随工具栏：保留原来在下方的优先方向，放不下时换到另一侧并夹进工作区。
+pub fn place_toolbar_status_y(
+    toolbar: ToolbarRect,
+    selection: Selection,
+    viewport: (f32, f32),
+    margin: f32,
+) -> f32 {
+    let margin = if margin.is_finite() {
+        margin.max(0.0)
+    } else {
+        0.0
+    };
+    let vh = finite_extent(viewport.1);
+    let below_y = toolbar.y + toolbar.height + 6.0;
+    let above_y = toolbar.y - 28.0;
+    let prefer_below = toolbar.y >= selection.y + selection.height;
+    let candidates = if prefer_below {
+        [below_y, above_y]
+    } else {
+        [above_y, below_y]
+    };
+    for y in candidates {
+        if y >= margin && y + DRAFT_STATUS_HEIGHT <= vh - margin {
+            return y;
+        }
+    }
+    clamp_axis(candidates[0], DRAFT_STATUS_HEIGHT, vh, margin)
 }
 
 /// 尺寸提示的逻辑外框；固定等宽盒避免用平台字体宽度反复改布局。

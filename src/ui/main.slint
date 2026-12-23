@@ -954,6 +954,10 @@ component AnnotationToolbar inherits Rectangle {
     callback save-requested();
     callback pin-requested();
     callback close-requested();
+    // 悬浮工具栏握把：参数为指针在工具栏组件内的逻辑坐标。
+    callback drag-started(length, length);
+    callback drag-moved(length, length);
+    callback drag-ended(length, length);
 
     height: 90px;
     background: root.floating ? #20242c : transparent;
@@ -1177,6 +1181,44 @@ component AnnotationToolbar inherits Rectangle {
         }
 
     }
+
+    // 握把只占第二行右端原有留白，不挤占工具按钮。按下后由该 TouchArea 持续抓取指针，
+    // 工具栏跟随移动时交给宿主把组件坐标换算回遮罩坐标，避免相对坐标冻结或偏移。
+    if root.floating : drag-area := TouchArea {
+        x: root.width - 32px;
+        y: root.height - 30px;
+        width: 28px;
+        height: 24px;
+        enabled: !root.text-editing && !root.output-busy;
+        mouse-cursor: self.enabled ? move : default;
+        pointer-event(event) => {
+            if (!root.text-editing && !root.output-busy) {
+                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                    root.drag-started(self.x + self.mouse-x, self.y + self.mouse-y);
+                } else if (event.kind == PointerEventKind.move && self.pressed) {
+                    root.drag-moved(self.x + self.mouse-x, self.y + self.mouse-y);
+                } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                    root.drag-ended(self.x + self.mouse-x, self.y + self.mouse-y);
+                }
+            }
+        }
+        Rectangle {
+            x: 2px; y: 1px; width: 24px; height: 22px; border-radius: 5px;
+            background: drag-area.pressed ? #343b4a : drag-area.has-hover && drag-area.enabled ? #2b323f : transparent;
+        }
+        // 两列三行小圆点，悬停提亮。
+        for row in 3 : Rectangle {
+            for col in 2 : Rectangle {
+                x: 9px + col * 7px;
+                y: 5px + row * 6px;
+                width: 3px;
+                height: 3px;
+                border-radius: 1.5px;
+                background: !drag-area.enabled ? #596273 : drag-area.has-hover || drag-area.pressed ? #e4eaf4 : #94a0b3;
+            }
+        }
+        Tooltip { text: @markdown("按住拖动工具栏"); }
+    }
 }
 
 export component RegionOverlay inherits Window {
@@ -1193,6 +1235,9 @@ export component RegionOverlay inherits Window {
     callback region-cancelled();
     callback pointer-moved(length, length);
     callback window-clicked(length, length);
+    callback toolbar-drag-started(length, length);
+    callback toolbar-drag-moved(length, length);
+    callback toolbar-drag-ended(length, length);
 
     callback annotation-tool-changed(int);
     callback annotation-color-changed(int);
@@ -1271,6 +1316,8 @@ export component RegionOverlay inherits Window {
     in-out property <length> toolbar-y: 0px;
     in-out property <length> toolbar-width: 800px;
     in-out property <length> toolbar-height: 90px;
+    in-out property <bool> toolbar-manual: false;
+    in-out property <length> draft-status-y: 0px;
     in-out property <bool> resizing: false;
     in-out property <string> size-label-text: "";
     in-out property <bool> size-label-visible: false;
@@ -1921,13 +1968,16 @@ export component RegionOverlay inherits Window {
         save-requested => { root.annotation-save-requested(); }
         pin-requested => { root.annotation-pin-requested(); }
         close-requested => { root.region-cancelled(); }
+        drag-started(x, y) => { root.toolbar-drag-started(root.toolbar-x + x, root.toolbar-y + y); }
+        drag-moved(x, y) => { root.toolbar-drag-moved(root.toolbar-x + x, root.toolbar-y + y); }
+        drag-ended(x, y) => { root.toolbar-drag-ended(root.toolbar-x + x, root.toolbar-y + y); }
     }
 
-    // 状态条贴在工具栏外侧：上方工具栏时放其上，其余放其下。
+    // 状态条贴在工具栏外侧；实际 y 由 Rust 按工作区选边并避让任务栏，拖到屏幕边缘也不截断。
     Rectangle {
         visible: root.editing && root.draft-status != "";
         x: root.toolbar-x;
-        y: root.toolbar-y >= root.sel-y + root.sel-h ? root.toolbar-y + root.toolbar-height + 6px : root.toolbar-y - 28px;
+        y: root.draft-status-y;
         width: root.toolbar-width;
         height: 24px;
         border-radius: 6px;
