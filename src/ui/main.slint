@@ -934,6 +934,12 @@ component ToolDivider inherits Rectangle {
     background: #3b4250;
 }
 
+// 色板条目由 Rust 侧从领域色板生成，界面不另存色值或名称。
+export struct PaletteSwatch {
+    value: color,
+    label: string,
+}
+
 component ColorSwatch inherits Rectangle {
     in property <color> swatch;
     in property <bool> selected: false;
@@ -1002,6 +1008,7 @@ component AnnotationToolbar inherits Rectangle {
     in property <bool> show-move-tool: false;
     in property <bool> compact: false;
     in property <int> color-index: 0;
+    in property <[PaletteSwatch]> palette;
     in property <int> size-index: 1;
     in property <bool> can-undo: false;
     in property <bool> can-redo: false;
@@ -1242,12 +1249,13 @@ component AnnotationToolbar inherits Rectangle {
                             font-size: 12px;
                             vertical-alignment: center;
                         }
-                        ColorSwatch { swatch: #ff3b30; tooltip: "红色"; enabled: !root.text-editing; selected: root.color-index == 0; clicked => { root.color-changed(0); } }
-                        ColorSwatch { swatch: #ffcc00; tooltip: "黄色"; enabled: !root.text-editing; selected: root.color-index == 1; clicked => { root.color-changed(1); } }
-                        ColorSwatch { swatch: #34c759; tooltip: "绿色"; enabled: !root.text-editing; selected: root.color-index == 2; clicked => { root.color-changed(2); } }
-                        ColorSwatch { swatch: #0a84ff; tooltip: "蓝色"; enabled: !root.text-editing; selected: root.color-index == 3; clicked => { root.color-changed(3); } }
-                        ColorSwatch { swatch: #ffffff; tooltip: "白色"; enabled: !root.text-editing; selected: root.color-index == 4; clicked => { root.color-changed(4); } }
-                        ColorSwatch { swatch: #111827; tooltip: "近黑"; enabled: !root.text-editing; selected: root.color-index == 5; clicked => { root.color-changed(5); } }
+                        for entry[index] in root.palette : ColorSwatch {
+                            swatch: entry.value;
+                            tooltip: entry.label;
+                            enabled: !root.text-editing;
+                            selected: root.color-index == index;
+                            clicked => { root.color-changed(index); }
+                        }
                         ToolDivider { height: 18px; }
                     }
 
@@ -1265,6 +1273,9 @@ component AnnotationToolbar inherits Rectangle {
                         color: #94a0b3;
                         font-size: 12px;
                         vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        overflow: elide;
                     }
                 }
             }
@@ -1364,6 +1375,7 @@ export component RegionOverlay inherits Window {
 
     // 进入区域截图时抓取的整屏冻结帧，由 Rust 侧在显示前设置。
     in property <image> frozen;
+    in property <[PaletteSwatch]> palette;
     in-out property <bool> selecting: false;
     in-out property <length> sel-x;
     in-out property <length> sel-y;
@@ -2163,6 +2175,7 @@ export component RegionOverlay inherits Window {
         compact: root.toolbar-compact;
         active-tool: root.active-tool;
         color-index: root.color-index;
+        palette: root.palette;
         size-index: root.size-index;
         can-undo: root.can-undo;
         can-redo: root.can-redo;
@@ -2209,12 +2222,15 @@ export component RegionOverlay inherits Window {
 }
 export component AnnotationEditor inherits Window {
     title: "Litecapper 标注";
-    width: 1040px;
+    preferred-width: 1040px;
     height: 720px;
+    // 紧凑工具栏需要 780px；再窄只省略输入提示，不压缩色板和尺寸选项。
+    min-width: 780px;
     background: #17191f;
     forward-focus: key-handler;
 
     in property <image> preview;
+    in property <[PaletteSwatch]> palette;
     // 底图物理尺寸、显示缩放与当前新标注样式，用于让拖动预览与最终合成一致。
     in-out property <float> image-physical-width: 1;
     in-out property <float> image-physical-height: 1;
@@ -2509,6 +2525,7 @@ export component AnnotationEditor inherits Window {
         AnnotationToolbar {
             active-tool: root.active-tool;
             color-index: root.color-index;
+            palette: root.palette;
             size-index: root.size-index;
             can-undo: root.can-undo;
             can-redo: root.can-redo;

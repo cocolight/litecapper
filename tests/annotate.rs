@@ -33,6 +33,19 @@ fn pixel(frame: &Frame, x: u32, y: u32) -> [u8; 4] {
     ]
 }
 
+fn annotation_color(annotation: &Annotation) -> Option<annotate::Color> {
+    match annotation {
+        Annotation::Rect { color, .. }
+        | Annotation::Ellipse { color, .. }
+        | Annotation::Line { color, .. }
+        | Annotation::Freehand { color, .. }
+        | Annotation::Arrow { color, .. }
+        | Annotation::Text { color, .. }
+        | Annotation::Number { color, .. } => Some(*color),
+        Annotation::Mosaic { .. } | Annotation::Blur { .. } => None,
+    }
+}
+
 #[test]
 fn model_add_undo_redo_restores_annotation_list() {
     let mut model = AnnotationModel::new();
@@ -569,7 +582,7 @@ fn style_presets_expose_documented_physical_values() {
         Some(annotate::Color::rgb(10, 132, 255))
     );
     assert_eq!(annotate::palette_color(-1), None);
-    assert_eq!(annotate::palette_color(6), None);
+    assert_eq!(annotate::palette_color(12), None);
 
     let medium = SizeLevel::default();
     assert_eq!(medium, SizeLevel::Medium);
@@ -590,6 +603,224 @@ fn style_presets_expose_documented_physical_values() {
     assert_eq!(SizeLevel::Large.blur_radius(), 14);
     assert_eq!(SizeLevel::Small.number_radius(), 14.0);
     assert_eq!(SizeLevel::Large.number_font_size(), 30.0);
+}
+
+#[test]
+fn palette_exposes_twelve_ordered_colors_and_names() {
+    let expected = [
+        annotate::Color::rgb(255, 59, 48),
+        annotate::Color::rgb(255, 204, 0),
+        annotate::Color::rgb(52, 199, 89),
+        annotate::Color::rgb(10, 132, 255),
+        annotate::Color::rgb(255, 255, 255),
+        annotate::Color::rgb(17, 24, 39),
+        annotate::Color::rgb(255, 138, 0),
+        annotate::Color::rgb(255, 92, 159),
+        annotate::Color::rgb(180, 120, 250),
+        annotate::Color::rgb(0, 194, 209),
+        annotate::Color::rgb(166, 94, 46),
+        annotate::Color::rgb(142, 142, 147),
+    ];
+    let names = [
+        "红色", "黄色", "绿色", "蓝色", "白色", "近黑", "橙色", "粉色", "紫色", "青色", "棕色",
+        "灰色",
+    ];
+    assert_eq!(
+        annotate::COLOR_PALETTE,
+        expected,
+        "原六色顺序与色值必须保留"
+    );
+    assert_eq!(annotate::COLOR_NAMES, names);
+    for (index, (color, name)) in expected.iter().zip(names).enumerate() {
+        assert_eq!(color.a, 255, "色板索引 {index} 应为不透明色");
+        assert_eq!(annotate::palette_color(index as i32), Some(*color));
+        assert_eq!(annotate::palette_name(index as i32), Some(name));
+    }
+    for invalid in [-1, 12, 13, i32::MIN, i32::MAX] {
+        assert_eq!(annotate::palette_color(invalid), None);
+        assert_eq!(annotate::palette_name(invalid), None);
+    }
+    for (index, color) in expected.iter().enumerate() {
+        for (other_index, other) in expected.iter().enumerate().skip(index + 1) {
+            assert_ne!(color, other, "色板索引 {index} 与 {other_index} 不应重复");
+        }
+    }
+}
+
+#[test]
+fn all_color_tools_take_each_appended_palette_color_from_style() {
+    for (index, color) in annotate::COLOR_PALETTE.iter().enumerate().skip(6) {
+        let style = AnnotationStyle {
+            color: *color,
+            size: SizeLevel::Large,
+        };
+        for tool in [
+            ToolKind::Rect,
+            ToolKind::Ellipse,
+            ToolKind::Line,
+            ToolKind::Arrow,
+        ] {
+            let annotation = tool
+                .build_from_drag_with_style(
+                    Point { x: 4.0, y: 4.0 },
+                    Point { x: 40.0, y: 24.0 },
+                    style,
+                )
+                .expect("描边工具应接受新色样式");
+            assert_eq!(
+                annotation_color(&annotation),
+                Some(*color),
+                "色板索引 {index} 应传给 {}",
+                tool.name()
+            );
+        }
+        let raw = [
+            Point { x: 4.0, y: 4.0 },
+            Point { x: 14.0, y: 4.0 },
+            Point { x: 24.0, y: 4.0 },
+        ];
+        let freehand = Annotation::freehand_from_points_with_style(&raw, style)
+            .expect("有效轨迹应构造自由画笔");
+        let text = Annotation::text_at_with_style(Point { x: 4.0, y: 4.0 }, "Style", style)
+            .expect("非空文字应可构造");
+        let number = Annotation::number_at_with_style(Point { x: 40.0, y: 30.0 }, 9, style);
+        for (tool, annotation) in [("自由画笔", freehand), ("文字", text), ("序号", number)]
+        {
+            assert_eq!(
+                annotation_color(&annotation),
+                Some(*color),
+                "色板索引 {index} 应传给{tool}"
+            );
+        }
+    }
+}
+
+#[test]
+fn appended_palette_colors_render_exact_rgba_for_every_color_tool() {
+    let base = solid_frame(160, 120, [245, 245, 245, 255]);
+    for (index, color) in annotate::COLOR_PALETTE.iter().enumerate().skip(6) {
+        let expected = [color.r, color.g, color.b, color.a];
+        let style = AnnotationStyle {
+            color: *color,
+            size: SizeLevel::Large,
+        };
+        let raw = [
+            Point { x: 10.0, y: 100.0 },
+            Point { x: 25.0, y: 100.0 },
+            Point { x: 40.0, y: 100.0 },
+            Point { x: 55.0, y: 100.0 },
+        ];
+        let shapes = [
+            (
+                "矩形",
+                Annotation::rect_from_drag_with_style(
+                    Point { x: 8.0, y: 8.0 },
+                    Point { x: 70.0, y: 50.0 },
+                    style,
+                )
+                .expect("矩形应可构造"),
+            ),
+            (
+                "椭圆",
+                Annotation::ellipse_from_drag_with_style(
+                    Point { x: 8.0, y: 8.0 },
+                    Point { x: 70.0, y: 50.0 },
+                    style,
+                )
+                .expect("椭圆应可构造"),
+            ),
+            (
+                "直线",
+                Annotation::line_from_drag_with_style(
+                    Point { x: 8.0, y: 80.0 },
+                    Point { x: 70.0, y: 80.0 },
+                    style,
+                )
+                .expect("直线应可构造"),
+            ),
+            (
+                "箭头",
+                Annotation::arrow_from_drag_with_style(
+                    Point { x: 80.0, y: 80.0 },
+                    Point { x: 140.0, y: 100.0 },
+                    style,
+                )
+                .expect("箭头应可构造"),
+            ),
+            (
+                "自由画笔",
+                Annotation::freehand_from_points_with_style(&raw, style).expect("自由画笔应可构造"),
+            ),
+            (
+                "文字",
+                Annotation::text_at_with_style(Point { x: 80.0, y: 8.0 }, "W", style)
+                    .expect("文字应可构造"),
+            ),
+            (
+                "序号",
+                Annotation::number_at_with_style(Point { x: 120.0, y: 45.0 }, 8, style),
+            ),
+        ];
+        for (tool, annotation) in shapes {
+            let rendered = annotate::render(&base, std::slice::from_ref(&annotation))
+                .unwrap_or_else(|err| panic!("色板索引 {index} 的{tool}应可渲染：{err}"));
+            assert!(
+                rendered
+                    .rgba
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel == &expected),
+                "色板索引 {index} 的{tool}应画出精确的所选 RGBA {expected:?}"
+            );
+            assert!(
+                changed_pixel_count(&base, &rendered) > 0,
+                "色板索引 {index} 的{tool}应改变底图"
+            );
+        }
+    }
+}
+
+#[test]
+fn appended_palette_colors_survive_png_export_with_exact_pixels() {
+    let base = solid_frame(96, 64, [245, 245, 245, 255]);
+    let dir = std::env::temp_dir().join("litecapper-palette-export-test");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("应能创建色板导出测试目录");
+    for (index, color) in annotate::COLOR_PALETTE.iter().enumerate().skip(6) {
+        let style = AnnotationStyle {
+            color: *color,
+            size: SizeLevel::Large,
+        };
+        let rect = Annotation::rect_from_drag_with_style(
+            Point { x: 8.0, y: 8.0 },
+            Point { x: 80.0, y: 52.0 },
+            style,
+        )
+        .expect("矩形应可构造");
+        let rendered = annotate::render(&base, &[rect]).expect("矩形应可渲染");
+        let expected = [color.r, color.g, color.b, color.a];
+        assert!(
+            rendered
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel == &expected),
+            "合成帧应包含色板索引 {index} 的精确颜色"
+        );
+        let target = export::png::PngTarget::with_dir(dir.join(format!("color-{index}")));
+        let outcome = export::ExportTarget::export(&target, &rendered).expect("标注图应可导出");
+        let decoded = image::open(std::path::PathBuf::from(&outcome.detail))
+            .expect("导出的 PNG 应可解码")
+            .to_rgba8();
+        assert_eq!(
+            decoded.as_raw(),
+            &rendered.rgba,
+            "色板索引 {index} 的 PNG 解码像素应与合成帧逐字节一致"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

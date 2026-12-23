@@ -11,8 +11,8 @@ pub mod tools;
 
 pub use geometry::{clamp_point, normalize_drag, view_to_image, view_to_image_clamped};
 pub use model::{
-    Annotation, AnnotationModel, AnnotationStyle, COLOR_PALETTE, Color, Point, SizeLevel,
-    palette_color,
+    Annotation, AnnotationModel, AnnotationStyle, COLOR_NAMES, COLOR_PALETTE, Color, Point,
+    SizeLevel, palette_color, palette_name,
 };
 pub use model::{
     DEFAULT_BLUR_RADIUS, DEFAULT_FONT_SIZE, DEFAULT_MOSAIC_BLOCK, DEFAULT_STROKE_WIDTH,

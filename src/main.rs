@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use slint::ComponentHandle;
+use slint::{ComponentHandle, ModelRc, VecModel};
 
 use litecapper::annotate;
 use litecapper::app::about;
@@ -64,6 +64,7 @@ impl ScrollDriver for PlatformScrollDriver {
 fn main() {
     let app = MainWindow::new().expect("创建窗口失败");
     let editor = AnnotationEditor::new().expect("创建标注窗口失败");
+    editor.set_palette(palette_model());
     let about_window = AboutWindow::new().expect("创建关于窗口失败");
     about_window.set_app_version(about::project_version().into());
     about_window.set_license_text(about::PROJECT_LICENSE_TEXT.into());
@@ -1569,6 +1570,7 @@ fn open_region_overlay(
             return;
         }
     };
+    overlay.set_palette(palette_model());
 
     let frame_origin = (frame.origin_x, frame.origin_y);
     let frame_size = (frame.width, frame.height);
@@ -2180,6 +2182,21 @@ fn request_preview(
 
 fn slint_color(color: annotate::Color) -> slint::Color {
     slint::Color::from_rgb_u8(color.r, color.g, color.b)
+}
+
+/// 把领域色板的颜色与名称原样交给界面，两个标注窗口共用这一来源。
+fn palette_model() -> ModelRc<PaletteSwatch> {
+    let entries: Vec<PaletteSwatch> = annotate::COLOR_PALETTE
+        .iter()
+        .enumerate()
+        .map(|(index, color)| PaletteSwatch {
+            value: slint_color(*color),
+            label: annotate::palette_name(index as i32)
+                .unwrap_or_default()
+                .into(),
+        })
+        .collect();
+    ModelRc::new(VecModel::from(entries))
 }
 
 /// 用新截图重置并展示标注工作台。只有成功写入会话才替换旧窗口内容。
