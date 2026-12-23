@@ -73,6 +73,28 @@ pub fn render(base: &Frame, annotations: &[Annotation]) -> Result<Frame, Annotat
     frame_from_pixmap(base, &pixmap)
 }
 
+/// 以完整冻结帧为绝对坐标渲染，再只返回当前 `region`。
+///
+/// 标注坐标相对当前裁剪底图；加上 `region` 原点后按原顺序绘制。马赛克、模糊仍在
+/// 未裁剪的冻结帧坐标上计算，因此缩小选区不会改变块相位、邻域或被裁掉一侧的取值。
+pub fn render_in_region(
+    frozen: &Frame,
+    region: crate::region::Region,
+    annotations: &[Annotation],
+) -> Result<Frame, AnnotateError> {
+    if annotations.is_empty() {
+        return frozen
+            .crop(&region)
+            .map_err(|_| AnnotateError::InvalidFrame);
+    }
+    let absolute: Vec<Annotation> = annotations
+        .iter()
+        .map(|annotation| annotation.translated(region.x, region.y))
+        .collect();
+    let full = render(frozen, &absolute)?;
+    full.crop(&region).map_err(|_| AnnotateError::InvalidFrame)
+}
+
 fn pixmap_from_frame(frame: &Frame) -> Result<Pixmap, AnnotateError> {
     let size = IntSize::from_wh(frame.width, frame.height)
         .ok_or_else(|| AnnotateError::RenderFailed("底图尺寸无效".to_string()))?;

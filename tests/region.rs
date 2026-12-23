@@ -2,7 +2,7 @@
 
 use litecapper::app::capture_flow;
 use litecapper::app::capture_flow::RegionAction;
-use litecapper::region::Selection;
+use litecapper::region::{Region, ResizeHandle, Selection, move_region, resize_region};
 
 #[test]
 fn selection_normalizes_reversed_drag() {
@@ -10,6 +10,72 @@ fn selection_normalizes_reversed_drag() {
     let selection = Selection::from_drag((300.0, 200.0), (100.0, 50.0));
     assert_eq!((selection.x, selection.y), (100.0, 50.0));
     assert_eq!((selection.width, selection.height), (200.0, 150.0));
+}
+
+#[test]
+fn moving_region_preserves_size_rounds_total_delta_once_and_clamps_all_edges() {
+    let original = Region {
+        x: 100,
+        y: 80,
+        width: 120,
+        height: 90,
+    };
+    let vp = (400, 300);
+    let moved = move_region(original, (10.0, -8.0), 1.25, vp);
+    assert_eq!(
+        moved,
+        Region {
+            x: 113,
+            y: 70,
+            width: 120,
+            height: 90
+        },
+        "+12.5 四舍五入为 +13，-10 精确落整，宽高不变"
+    );
+    let stepped = move_region(original, (33.0, 31.0), 1.25, vp);
+    assert_eq!(
+        stepped,
+        Region {
+            x: 141,
+            y: 119,
+            width: 120,
+            height: 90
+        },
+        "累计位移换算后四舍五入而非逐帧累计误差"
+    );
+    assert_eq!(
+        move_region(original, (1000.0, 1000.0), 1.0, vp),
+        Region {
+            x: 280,
+            y: 210,
+            width: 120,
+            height: 90
+        }
+    );
+    assert_eq!(
+        move_region(original, (-1000.0, -1000.0), 1.0, vp),
+        Region {
+            x: 0,
+            y: 0,
+            width: 120,
+            height: 90
+        }
+    );
+    let full = Region {
+        x: 0,
+        y: 0,
+        width: 400,
+        height: 300,
+    };
+    assert_eq!(
+        move_region(full, (80.0, 40.0), 1.0, vp),
+        full,
+        "铺满主屏时两个轴都不可移动"
+    );
+    for bad in [(f32::NAN, 0.0), (0.0, f32::INFINITY)] {
+        assert_eq!(move_region(original, bad, 2.0, vp), original);
+    }
+    assert_eq!(move_region(original, (10.0, 10.0), 2.0, (0, 0)), original);
 }
 
 #[test]
@@ -130,4 +196,262 @@ fn confirm_action_crops_frame_matching_selection_size_and_pixels() {
         }
         capture_flow::RegionOutcome::Cancelled => panic!("确认路径不应取消"),
     }
+}
+
+fn resize(handle: ResizeHandle, pointer: (f32, f32), scale: f32, min: (u32, u32)) -> Region {
+    resize_region(
+        Region {
+            x: 100,
+            y: 100,
+            width: 100,
+            height: 80,
+        },
+        handle,
+        pointer,
+        scale,
+        (400, 300),
+        min,
+    )
+}
+
+#[test]
+fn each_edge_handle_changes_only_its_axis() {
+    assert_eq!(
+        resize(ResizeHandle::West, (80.0, 10.0), 1.0, (1, 1)),
+        Region {
+            x: 80,
+            y: 100,
+            width: 120,
+            height: 80
+        }
+    );
+    assert_eq!(
+        resize(ResizeHandle::East, (220.0, 10.0), 1.0, (1, 1)),
+        Region {
+            x: 100,
+            y: 100,
+            width: 120,
+            height: 80
+        }
+    );
+    assert_eq!(
+        resize(ResizeHandle::North, (0.0, 70.0), 1.0, (1, 1)),
+        Region {
+            x: 100,
+            y: 70,
+            width: 100,
+            height: 110
+        }
+    );
+    assert_eq!(
+        resize(ResizeHandle::South, (0.0, 220.0), 1.0, (1, 1)),
+        Region {
+            x: 100,
+            y: 100,
+            width: 100,
+            height: 120
+        }
+    );
+}
+
+#[test]
+fn each_corner_handle_changes_both_axes() {
+    assert_eq!(
+        resize(ResizeHandle::NorthWest, (80.0, 70.0), 1.0, (1, 1)),
+        Region {
+            x: 80,
+            y: 70,
+            width: 120,
+            height: 110
+        }
+    );
+    assert_eq!(
+        resize(ResizeHandle::NorthEast, (220.0, 70.0), 1.0, (1, 1)),
+        Region {
+            x: 100,
+            y: 70,
+            width: 120,
+            height: 110
+        }
+    );
+    assert_eq!(
+        resize(ResizeHandle::SouthEast, (220.0, 220.0), 1.0, (1, 1)),
+        Region {
+            x: 100,
+            y: 100,
+            width: 120,
+            height: 120
+        }
+    );
+    assert_eq!(
+        resize(ResizeHandle::SouthWest, (80.0, 220.0), 1.0, (1, 1)),
+        Region {
+            x: 80,
+            y: 100,
+            width: 120,
+            height: 120
+        }
+    );
+}
+
+#[test]
+fn crossing_opposite_edge_pins_to_minimum_without_flipping() {
+    let min = (12, 9);
+    assert_eq!(
+        resize(ResizeHandle::West, (390.0, 0.0), 1.0, min),
+        Region {
+            x: 188,
+            y: 100,
+            width: 12,
+            height: 80
+        }
+    );
+    assert_eq!(
+        resize(ResizeHandle::East, (0.0, 0.0), 1.0, min),
+        Region {
+            x: 100,
+            y: 100,
+            width: 12,
+            height: 80
+        }
+    );
+    assert_eq!(
+        resize(ResizeHandle::North, (0.0, 290.0), 1.0, min),
+        Region {
+            x: 100,
+            y: 171,
+            width: 100,
+            height: 9
+        }
+    );
+    assert_eq!(
+        resize(ResizeHandle::South, (0.0, 0.0), 1.0, min),
+        Region {
+            x: 100,
+            y: 100,
+            width: 100,
+            height: 9
+        }
+    );
+    assert_eq!(
+        resize(ResizeHandle::SouthEast, (-50.0, -50.0), 1.0, min),
+        Region {
+            x: 100,
+            y: 100,
+            width: 12,
+            height: 9
+        }
+    );
+    assert_eq!(
+        resize(ResizeHandle::NorthWest, (500.0, 400.0), 1.0, min),
+        Region {
+            x: 188,
+            y: 171,
+            width: 12,
+            height: 9
+        }
+    );
+}
+
+#[test]
+fn region_stays_inside_viewport_when_pointer_goes_outside() {
+    let min = (1, 1);
+    assert_eq!(
+        resize(ResizeHandle::West, (-20.0, 0.0), 1.0, min),
+        Region {
+            x: 0,
+            y: 100,
+            width: 200,
+            height: 80
+        }
+    );
+    assert_eq!(
+        resize(ResizeHandle::East, (999.0, 0.0), 1.0, min),
+        Region {
+            x: 100,
+            y: 100,
+            width: 300,
+            height: 80
+        }
+    );
+    assert_eq!(
+        resize(ResizeHandle::North, (0.0, -20.0), 1.0, min),
+        Region {
+            x: 100,
+            y: 0,
+            width: 100,
+            height: 180
+        }
+    );
+    assert_eq!(
+        resize(ResizeHandle::South, (0.0, 999.0), 1.0, min),
+        Region {
+            x: 100,
+            y: 100,
+            width: 100,
+            height: 200
+        }
+    );
+}
+
+#[test]
+fn minimum_size_is_one_physical_pixel_at_fractional_display_scales() {
+    for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+        let r = resize(ResizeHandle::West, (300.0, 0.0), scale, (1, 1));
+        assert_eq!((r.x, r.width), (199, 1), "{scale}");
+        let r = resize(ResizeHandle::North, (0.0, 300.0), scale, (1, 1));
+        assert_eq!((r.y, r.height), (179, 1), "{scale}");
+    }
+}
+
+#[test]
+fn non_finite_pointer_keeps_region_unchanged() {
+    let original = Region {
+        x: 100,
+        y: 100,
+        width: 100,
+        height: 80,
+    };
+    for pointer in [
+        (f32::NAN, 10.0),
+        (10.0, f32::INFINITY),
+        (f32::NEG_INFINITY, f32::NAN),
+    ] {
+        assert_eq!(
+            resize_region(
+                original,
+                ResizeHandle::SouthEast,
+                pointer,
+                1.0,
+                (400, 300),
+                (1, 1)
+            ),
+            original
+        );
+    }
+}
+
+#[test]
+fn resized_region_round_trips_through_logical_selection_at_each_scale() {
+    for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+        let r = resize(ResizeHandle::NorthEast, (187.4, 61.3), scale, (1, 1));
+        let round_trip = r
+            .to_selection(scale)
+            .to_region(scale, (400, 300))
+            .expect("调整后仍有效");
+        assert_eq!(round_trip, r, "{scale}");
+    }
+}
+
+#[test]
+fn pointer_pixel_index_floors_and_clamps_to_real_pixels() {
+    use litecapper::region::logical_to_pixel_index;
+    assert_eq!(logical_to_pixel_index(10.9, 1.75, 1920), Some(19));
+    assert_eq!(logical_to_pixel_index(0.0, 1.0, 8), Some(0));
+    assert_eq!(logical_to_pixel_index(8.0, 1.0, 8), Some(7));
+    assert_eq!(logical_to_pixel_index(-3.0, 1.0, 8), Some(0));
+    assert_eq!(logical_to_pixel_index(100.0, 1.0, 8), Some(7));
+    assert_eq!(logical_to_pixel_index(4.0, 0.0, 8), Some(4));
+    assert_eq!(logical_to_pixel_index(f32::NAN, 1.0, 8), None);
+    assert_eq!(logical_to_pixel_index(0.0, 1.0, 0), None);
 }

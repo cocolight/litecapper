@@ -17,7 +17,7 @@ pub use model::{
     DEFAULT_BLUR_RADIUS, DEFAULT_FONT_SIZE, DEFAULT_MOSAIC_BLOCK, DEFAULT_STROKE_WIDTH,
     NUMBER_FONT_SIZE, NUMBER_RADIUS,
 };
-pub use render::render;
+pub use render::{render, render_in_region};
 pub use text::warm_up_font_system;
 pub use tools::ToolKind;
 

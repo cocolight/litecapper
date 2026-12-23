@@ -25,3 +25,4 @@
 | [0009](0009-window-selection-capture.md) | 窗口选择截图采用冻结帧裁剪与边界命中 | 已接受 |
 | [0010](0010-settings-storage-autostart.md) | 用户设置存储、快捷键热替换与开机自启方案 | 已接受 |
 | [0011](0011-native-windows-tray.md) | 原生 Win32 托盘替代 tray-icon，补齐右键菜单与重试 | 已接受 |
+| [0012](0012-draft-history-and-anchored-render.md) | 草稿级统一编辑历史与冻结帧坐标渲染 | 已接受 |

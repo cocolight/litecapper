@@ -33,6 +33,40 @@ impl ExportTarget for ClipboardTarget {
     }
 }
 
+/// 文本剪贴板的窄入口；只供颜色值复制使用，不改变图像导出契约。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TextClipboardError {
+    Unsupported,
+    Failed(String),
+}
+
+impl std::fmt::Display for TextClipboardError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unsupported => write!(f, "当前平台未实现文本剪贴板（仅支持 Windows）"),
+            Self::Failed(reason) => write!(f, "写入文本剪贴板失败：{reason}"),
+        }
+    }
+}
+
+impl std::error::Error for TextClipboardError {}
+
+/// 写入纯文本；非 Windows 明确返回不支持，绝不静默成功。
+#[cfg(windows)]
+pub fn copy_text(text: &str) -> Result<(), TextClipboardError> {
+    let mut clipboard =
+        arboard::Clipboard::new().map_err(|e| TextClipboardError::Failed(e.to_string()))?;
+    clipboard
+        .set_text(text.to_owned())
+        .map_err(|e| TextClipboardError::Failed(e.to_string()))
+}
+
+/// 写入纯文本；非 Windows 明确返回不支持，绝不静默成功。
+#[cfg(not(windows))]
+pub fn copy_text(_text: &str) -> Result<(), TextClipboardError> {
+    Err(TextClipboardError::Unsupported)
+}
+
 #[cfg(not(windows))]
 impl ExportTarget for ClipboardTarget {
     fn export(&self, _frame: &Frame) -> Result<ExportOutcome, ExportError> {

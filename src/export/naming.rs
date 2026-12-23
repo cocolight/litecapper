@@ -46,6 +46,20 @@ pub fn export_dir_from(pictures_dir: Option<PathBuf>) -> PathBuf {
         .join("litecapper")
 }
 
+/// 默认图片目录被系统策略拒绝写入时的后备目录：用户本地应用数据，不修改设置。
+pub fn fallback_export_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .filter(|v| !v.is_empty())
+            .map(|p| PathBuf::from(p).join("litecapper").join("exports"))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 #[cfg(windows)]
 fn pictures_dir() -> Option<PathBuf> {
     known_pictures_dir().or_else(|| {

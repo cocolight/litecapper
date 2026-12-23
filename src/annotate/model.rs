@@ -196,6 +196,100 @@ pub enum Annotation {
 }
 
 impl Annotation {
+    /// 连同端点、矩形和文字锚点平移整数个底图像素，样式与内容不变。
+    pub fn translated(&self, dx: i32, dy: i32) -> Self {
+        let dx = dx as f32;
+        let dy = dy as f32;
+        match self {
+            Self::Rect {
+                x,
+                y,
+                width,
+                height,
+                color,
+                stroke_width,
+            } => Self::Rect {
+                x: x + dx,
+                y: y + dy,
+                width: *width,
+                height: *height,
+                color: *color,
+                stroke_width: *stroke_width,
+            },
+            Self::Arrow {
+                from,
+                to,
+                color,
+                stroke_width,
+            } => Self::Arrow {
+                from: Point {
+                    x: from.x + dx,
+                    y: from.y + dy,
+                },
+                to: Point {
+                    x: to.x + dx,
+                    y: to.y + dy,
+                },
+                color: *color,
+                stroke_width: *stroke_width,
+            },
+            Self::Text {
+                x,
+                y,
+                content,
+                font_size,
+                color,
+            } => Self::Text {
+                x: x + dx,
+                y: y + dy,
+                content: content.clone(),
+                font_size: *font_size,
+                color: *color,
+            },
+            Self::Mosaic {
+                x,
+                y,
+                width,
+                height,
+                block_size,
+            } => Self::Mosaic {
+                x: x + dx,
+                y: y + dy,
+                width: *width,
+                height: *height,
+                block_size: *block_size,
+            },
+            Self::Blur {
+                x,
+                y,
+                width,
+                height,
+                radius,
+            } => Self::Blur {
+                x: x + dx,
+                y: y + dy,
+                width: *width,
+                height: *height,
+                radius: *radius,
+            },
+            Self::Number {
+                x,
+                y,
+                number,
+                color,
+                radius,
+                font_size,
+            } => Self::Number {
+                x: x + dx,
+                y: y + dy,
+                number: *number,
+                color: *color,
+                radius: *radius,
+                font_size: *font_size,
+            },
+        }
+    }
+
     /// 由拖动起止点构造矩形；面积为 0 时返回 `None`。
     pub fn rect_from_drag(start: Point, end: Point) -> Option<Self> {
         Self::rect_from_drag_with_style(start, end, AnnotationStyle::default())
@@ -407,6 +501,25 @@ impl AnnotationModel {
     /// 当前生效的标注列表（按添加顺序）。
     pub fn annotations(&self) -> &[Annotation] {
         &self.annotations
+    }
+
+    /// 场景层自己记录历史时使用的无栈新增。
+    pub(crate) fn add_untracked(&mut self, annotation: Annotation) {
+        self.annotations.push(annotation);
+    }
+
+    /// 场景层自己记录历史时使用的无栈删除。
+    pub(crate) fn remove_at_untracked(&mut self, index: usize) -> bool {
+        if index >= self.annotations.len() {
+            return false;
+        }
+        self.annotations.remove(index);
+        true
+    }
+
+    /// 恢复场景快照中的完整标注列表。
+    pub(crate) fn replace_annotations(&mut self, annotations: Vec<Annotation>) {
+        self.annotations = annotations;
     }
 
     /// 是否没有任何标注。

@@ -14,17 +14,23 @@ use slint::ComponentHandle;
 use litecapper::annotate;
 use litecapper::app::about;
 use litecapper::app::annotate_flow::AnnotationSession;
-use litecapper::app::capture_flow::{self, RegionAction};
-use litecapper::app::capture_workspace::{RegionDraft, place_toolbar};
+use litecapper::app::capture_flow;
+use litecapper::app::capture_workspace::{
+    DraftSnapshot, RegionDraft, SIZE_LABEL_HEIGHT, SIZE_LABEL_WIDTH, ToolbarDrag, ToolbarRect,
+    drag_toolbar_position, format_physical_size, hit_test_resize_handle, place_size_label,
+    place_toolbar, place_toolbar_status_y, preview_logical_selection, resize_handle_to_index,
+    resolve_toolbar,
+};
 use litecapper::app::pin_flow::{PinError, PinId, PinManager};
 use litecapper::app::scroll_flow::{self, LongCaptureError, LongCaptureOptions, ScrollDriver};
 use litecapper::capture::{CaptureBackend, Frame, WindowInfo};
 
 use litecapper::capture::{hit_test_logical, window_region};
 use litecapper::export::{ExportReport, LatestFrame};
+use litecapper::picker::{self, ColorFormat, LogicalRect, PixelSample};
 use litecapper::pin::initial_window_position;
 use litecapper::platform::{self, HotkeySpec, KeyRecord, PlatformEvent, ScrollInput};
-use litecapper::region::Selection;
+use litecapper::region::{Region, ResizeHandle, Selection, logical_to_pixel_index};
 use litecapper::settings::{self, Settings};
 
 #[cfg(not(windows))]
@@ -32,10 +38,15 @@ use litecapper::capture::UnsupportedBackend;
 #[cfg(windows)]
 use litecapper::capture::XcapBackend;
 
+/// 区域编辑专用的移动模式编号，不是标注模型里的 ToolKind。
+const REGION_MOVE_TOOL: i32 = 7;
+const REGION_TOOLBAR_SIZE: (f32, f32) = (800.0, 90.0);
+
 /// 选区确认后的用途：普通区域截图、窗口截图或长截图。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OverlayMode {
     Region,
+    Full,
     Window,
     Long,
 }
@@ -48,30 +59,6 @@ struct PlatformScrollDriver {
 impl ScrollDriver for PlatformScrollDriver {
     fn scroll_down(&self, notches: i32) -> Result<(), platform::PlatformError> {
         self.target.scroll_down(notches)
-    }
-}
-
-/// 选区流程确认新截图后打开标注工作台所需的共享句柄。
-#[derive(Clone)]
-struct AnnotationUi {
-    editor: slint::Weak<AnnotationEditor>,
-    session: Arc<Mutex<Option<AnnotationSession>>>,
-    preview_epoch: Arc<capture_flow::Epoch>,
-    output_epoch: Arc<capture_flow::Epoch>,
-}
-
-impl AnnotationUi {
-    fn open(&self, frame: Frame) -> bool {
-        let Some(editor) = self.editor.upgrade() else {
-            return false;
-        };
-        open_annotation_frame(
-            &editor,
-            &self.session,
-            &self.preview_epoch,
-            &self.output_epoch,
-            frame,
-        )
     }
 }
 
@@ -118,67 +105,25 @@ fn main() {
     let annotation_session: Arc<Mutex<Option<AnnotationSession>>> = Arc::new(Mutex::new(None));
     let annotation_epoch = Arc::new(capture_flow::Epoch::default());
     let editor_export_epoch = Arc::new(capture_flow::Epoch::default());
-    let annotation_ui = AnnotationUi {
-        editor: editor.as_weak(),
-        session: Arc::clone(&annotation_session),
-        preview_epoch: Arc::clone(&annotation_epoch),
-        output_epoch: Arc::clone(&editor_export_epoch),
-    };
 
-    // ---- 全屏截图（ROADMAP #2）----
+    // ---- 全屏截图也进入统一悬浮工作台（ROADMAP #18）----
     {
-        let weak = app.as_weak();
+        let weak_app = app.as_weak();
         let epoch_ui = Arc::clone(&epoch);
         let latest_ui = latest.clone();
-        let weak_editor_ui = editor.as_weak();
-        let session_ui = Arc::clone(&annotation_session);
-        let preview_epoch = Arc::clone(&annotation_epoch);
-        let output_epoch = Arc::clone(&editor_export_epoch);
+        let frozen_ui = Arc::clone(&frozen);
+        let mode_ui = Arc::clone(&overlay_mode);
+        let settings_ui = Arc::clone(&current_settings);
         app.on_capture(move || {
-            if let Some(app) = weak.upgrade() {
-                app.set_status("截图中…".into());
-            }
-
-            let request = epoch_ui.begin();
-            let weak = weak.clone();
-            let epoch_thread = Arc::clone(&epoch_ui);
-            let latest_thread = latest_ui.clone();
-            let weak_editor_thread = weak_editor_ui.clone();
-            let session_thread = Arc::clone(&session_ui);
-            let preview_thread = Arc::clone(&preview_epoch);
-            let output_thread = Arc::clone(&output_epoch);
-
-            thread::spawn(move || {
-                let backend = make_backend();
-                let result = capture_flow::capture(&backend, request);
-                let _ = slint::invoke_from_event_loop(move || {
-                    // 过期结果直接丢弃（ADR-0003）：只响应最新一次点击。
-                    if !epoch_thread.is_current(result.request) {
-                        return;
-                    }
-                    if let Some(app) = weak.upgrade() {
-                        let status = match result.outcome {
-                            Ok(frame) => {
-                                let size = (frame.width, frame.height);
-                                latest_thread.set(frame.clone());
-                                if let Some(editor) = weak_editor_thread.upgrade() {
-                                    open_annotation_frame(
-                                        &editor,
-                                        &session_thread,
-                                        &preview_thread,
-                                        &output_thread,
-                                        frame,
-                                    );
-                                }
-                                app.set_has_capture(true);
-                                format!("截图就绪：{}×{} 物理像素", size.0, size.1)
-                            }
-                            Err(err) => format!("{err}"),
-                        };
-                        app.set_status(status.into());
-                    }
-                });
-            });
+            start_region_capture(
+                &weak_app,
+                &epoch_ui,
+                &latest_ui,
+                &frozen_ui,
+                &mode_ui,
+                &settings_ui,
+                OverlayMode::Full,
+            );
         });
     }
 
@@ -192,7 +137,6 @@ fn main() {
         let frozen_ui = Arc::clone(&frozen);
         let mode_ui = Arc::clone(&overlay_mode);
         let settings_ui = Arc::clone(&current_settings);
-        let annotation_ui = annotation_ui.clone();
         app.on_capture_region(move || {
             start_region_capture(
                 &weak_app,
@@ -201,7 +145,6 @@ fn main() {
                 &frozen_ui,
                 &mode_ui,
                 &settings_ui,
-                &annotation_ui,
                 OverlayMode::Region,
             );
         });
@@ -214,7 +157,6 @@ fn main() {
         let frozen_ui = Arc::clone(&frozen);
         let mode_ui = Arc::clone(&overlay_mode);
         let settings_ui = Arc::clone(&current_settings);
-        let annotation_ui = annotation_ui.clone();
         app.on_capture_window(move || {
             start_region_capture(
                 &weak_app,
@@ -223,7 +165,6 @@ fn main() {
                 &frozen_ui,
                 &mode_ui,
                 &settings_ui,
-                &annotation_ui,
                 OverlayMode::Window,
             );
         });
@@ -236,7 +177,6 @@ fn main() {
         let frozen_ui = Arc::clone(&frozen);
         let mode_ui = Arc::clone(&overlay_mode);
         let settings_ui = Arc::clone(&current_settings);
-        let annotation_ui = annotation_ui.clone();
         app.on_long_capture(move || {
             start_region_capture(
                 &weak_app,
@@ -245,7 +185,6 @@ fn main() {
                 &frozen_ui,
                 &mode_ui,
                 &settings_ui,
-                &annotation_ui,
                 OverlayMode::Long,
             );
         });
@@ -1085,7 +1024,6 @@ fn main() {
     let frozen_platform = Arc::clone(&frozen);
     let mode_platform = Arc::clone(&overlay_mode);
     let settings_platform = Arc::clone(&current_settings);
-    let annotation_platform = annotation_ui.clone();
     let weak_settings_window_platform = settings_window.as_weak();
     let weak_about_window_platform = about_window.as_weak();
     let platform_result = platform::Platform::start(
@@ -1096,7 +1034,6 @@ fn main() {
             let frozen = Arc::clone(&frozen_platform);
             let mode = Arc::clone(&mode_platform);
             let settings = Arc::clone(&settings_platform);
-            let annotation = annotation_platform.clone();
             let weak_settings_window = weak_settings_window_platform.clone();
             let weak_about_window = weak_about_window_platform.clone();
             let _ = slint::invoke_from_event_loop(move || match event {
@@ -1123,7 +1060,6 @@ fn main() {
                         &frozen,
                         &mode,
                         &settings,
-                        &annotation,
                         OverlayMode::Region,
                     );
                 }
@@ -1175,7 +1111,6 @@ fn start_region_capture(
     frozen: &Arc<Mutex<Option<Frame>>>,
     overlay_mode: &Arc<Mutex<OverlayMode>>,
     settings: &Arc<Mutex<Settings>>,
-    annotation_ui: &AnnotationUi,
     mode: OverlayMode,
 ) {
     if let Ok(mut slot) = overlay_mode.lock() {
@@ -1183,6 +1118,7 @@ fn start_region_capture(
     }
     let preparing = match mode {
         OverlayMode::Region => "区域截图：准备中…",
+        OverlayMode::Full => "全屏截图：准备中…",
         OverlayMode::Window => "窗口截图：准备中…",
         OverlayMode::Long => "长截图：准备中…",
     };
@@ -1196,7 +1132,6 @@ fn start_region_capture(
     let latest_thread = latest.clone();
     let frozen_thread = Arc::clone(frozen);
     let settings_thread = Arc::clone(settings);
-    let annotation_thread = annotation_ui.clone();
 
     thread::spawn(move || {
         let backend = make_backend();
@@ -1220,6 +1155,7 @@ fn start_region_capture(
                     if !frame.has_consistent_buffer() {
                         let status = match mode {
                             OverlayMode::Region => "截图数据不完整，无法进入区域截图",
+                            OverlayMode::Full => "截图数据不完整，无法进入全屏截图",
                             OverlayMode::Window => "截图数据不完整，无法进入窗口截图",
                             OverlayMode::Long => "截图数据不完整，无法进入长截图",
                         };
@@ -1248,7 +1184,6 @@ fn start_region_capture(
                         mode,
                         frame,
                         windows,
-                        annotation_thread,
                     );
                 }
                 Err(err) => {
@@ -1372,6 +1307,120 @@ struct OverlayShared {
     settings: Arc<Mutex<Settings>>,
 }
 
+/// 浮层控件可用的逻辑视口：保持整屏坐标系，但从底部/右侧让出系统任务栏。
+fn visible_controls_viewport(frozen_size: (u32, u32), raw_scale: f32) -> (f32, f32) {
+    let scale = if raw_scale.is_finite() && raw_scale > 0.0 {
+        raw_scale
+    } else {
+        1.0
+    };
+    let full = (frozen_size.0 as f32 / scale, frozen_size.1 as f32 / scale);
+    match platform::primary_work_area() {
+        Some((origin_x, origin_y, width, height))
+            if width > 0 && height > 0 && origin_x >= 0 && origin_y >= 0 =>
+        {
+            let right = (origin_x as u32).saturating_add(width) as f32 / scale;
+            let bottom = (origin_y as u32).saturating_add(height) as f32 / scale;
+            (full.0.min(right), full.1.min(bottom))
+        }
+        _ => full,
+    }
+}
+
+/// 把全屏、窗口命中或区域拖选的选区落定为同一个悬浮草稿并进入编辑态。
+///
+/// 所有入口最终都通过 `publish_draft_geometry` 写入遮罩选区几何；新增入口不能只设工具栏。
+/// 成功接管冻结帧；失败把冻结帧放回槽位，调用方保留遮罩让用户重试或取消。
+#[allow(clippy::too_many_arguments)]
+fn enter_editor_workspace(
+    overlay: &RegionOverlay,
+    frozen_slot: &Arc<Mutex<Option<Frame>>>,
+    draft_slot: &Arc<Mutex<Option<RegionDraft>>>,
+    preview_epoch: &Arc<capture_flow::Epoch>,
+    frozen_frame: Frame,
+    selection: Selection,
+    scale_factor: f32,
+    initial_status: &str,
+) -> Result<(), String> {
+    let scale_factor = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    };
+    let new_draft = match RegionDraft::from_frozen(&frozen_frame, selection, scale_factor) {
+        Ok(new_draft) => new_draft,
+        Err(err) => {
+            if let Ok(mut slot) = frozen_slot.lock() {
+                *slot = Some(frozen_frame);
+            }
+            return Err(err.to_string());
+        }
+    };
+    let base = new_draft.session().base().clone();
+    let style = new_draft.session().style();
+    let physical = new_draft.region();
+    let viewport =
+        visible_controls_viewport((frozen_frame.width, frozen_frame.height), scale_factor);
+    let toolbar = place_toolbar(selection, viewport, REGION_TOOLBAR_SIZE, 8.0, 8.0);
+    match draft_slot.lock() {
+        Ok(mut slot) => *slot = Some(new_draft),
+        Err(_) => {
+            if let Ok(mut slot) = frozen_slot.lock() {
+                *slot = Some(frozen_frame);
+            }
+            return Err("截图状态异常，请重试".into());
+        }
+    }
+    preview_epoch.begin();
+    publish_draft_preview(overlay, &base, physical);
+    overlay.set_draft_physical_width(physical.width as f32);
+    overlay.set_draft_physical_height(physical.height as f32);
+    overlay.set_annotation_color(slint_color(style.color));
+    overlay.set_annotation_stroke_width(style.size.stroke_width());
+    overlay.set_color_index(0);
+    overlay.set_size_index(1);
+    overlay.set_active_tool(REGION_MOVE_TOOL);
+    overlay.set_can_undo(false);
+    overlay.set_can_redo(false);
+    clear_draft_selection(overlay);
+    overlay.set_has_text_anchor(false);
+    overlay.set_text_input("".into());
+    overlay.set_dragging(false);
+    overlay.set_preview_pending(false);
+    overlay.set_delivering(false);
+    overlay.set_toolbar_manual(false);
+    publish_toolbar_layout(overlay, toolbar, selection, viewport);
+    if let Some((label_x, label_y)) = place_size_label(
+        selection,
+        viewport,
+        (SIZE_LABEL_WIDTH, SIZE_LABEL_HEIGHT),
+        Some(toolbar),
+        8.0,
+        8.0,
+    ) {
+        overlay.set_size_label_text(format_physical_size(physical).into());
+        overlay.set_size_label_x(label_x);
+        overlay.set_size_label_y(label_y);
+    }
+    overlay.set_size_label_width(SIZE_LABEL_WIDTH);
+    overlay.set_size_label_height(SIZE_LABEL_HEIGHT);
+    overlay.set_size_label_visible(true);
+    overlay.set_resizing(false);
+    overlay.set_moving_region(false);
+    overlay.set_hovered_handle(-1);
+    overlay.set_picker_visible(false);
+    // 全屏与窗口入口没有 Slint 拖选过程替我们写 sel-*；必须从草稿发布真实逻辑选区，
+    // 否则标注手势层保持零宽高、选区边框与取手也不可见。区域入口重复发布结果相同。
+    if let Ok(slot) = draft_slot.lock()
+        && let Some(draft) = slot.as_ref()
+    {
+        publish_draft_geometry(overlay, draft);
+    }
+    overlay.set_editing(true);
+    overlay.set_draft_status(initial_status.into());
+    Ok(())
+}
+
 /// 新建并显示选区遮罩，绑定本次选区的确认/取消回调。
 #[allow(clippy::too_many_arguments)] // 遮罩需要整屏冻结帧、窗口快照与确认后的编辑句柄。
 fn open_region_overlay(
@@ -1382,7 +1431,6 @@ fn open_region_overlay(
     mode: OverlayMode,
     frame: Frame,
     windows: Vec<WindowInfo>,
-    annotation: AnnotationUi,
 ) {
     let OverlayShared { frozen, settings } = shared;
     let Some(app) = weak_app.upgrade() else {
@@ -1415,6 +1463,8 @@ fn open_region_overlay(
         Arc::clone(&draft_preview_epoch),
         Arc::clone(&draft_output_epoch),
         Arc::clone(&settings),
+        Arc::clone(&frozen),
+        mode != OverlayMode::Long,
     );
     let is_window_mode = mode == OverlayMode::Window;
     let window_candidates = Rc::new(windows);
@@ -1453,17 +1503,19 @@ fn open_region_overlay(
             }
         });
 
-        let annotation_window = annotation.clone();
         let weak_app_cb = weak_app.clone();
         let weak_overlay = overlay.as_weak();
-        let epoch_cb = Arc::clone(&epoch);
-        let latest_cb = latest.clone();
+        let draft_cb = Arc::clone(&draft);
+        let preview_epoch_cb = Arc::clone(&draft_preview_epoch);
         let frozen_cb = Arc::clone(&frozen);
         let candidates = Rc::clone(&window_candidates);
         overlay.on_window_clicked(move |x, y| {
             let (Some(app), Some(overlay)) = (weak_app_cb.upgrade(), weak_overlay.upgrade()) else {
                 return;
             };
+            if overlay.get_editing() || overlay.get_delivering() {
+                return;
+            }
             let scale = overlay.window().scale_factor();
             let Some(idx) = hit_test_logical(&candidates, frame_origin, (x, y), scale) else {
                 // 未命中窗口：保持遮罩与冻结帧，等待重新点击或 Esc 取消。
@@ -1472,7 +1524,7 @@ fn open_region_overlay(
             let Some(region) = window_region(frame_origin, frame_size, &candidates[idx]) else {
                 return;
             };
-
+            let title = candidates[idx].display_name().to_string();
             let frozen_frame = match frozen_cb.lock() {
                 Ok(mut slot) => slot.take(),
                 Err(_) => {
@@ -1487,32 +1539,31 @@ fn open_region_overlay(
                 return;
             };
 
-            let request = epoch_cb.begin();
-            overlay.hide().expect("隐藏选区遮罩失败");
-            let status = match capture_flow::capture_region(
-                &frozen_frame,
-                request,
-                RegionAction::Confirm,
-                region,
+            // 撤去高亮层，切换成与区域截图相同的悬浮编辑画面；点击窗口只落定草稿。
+            overlay.set_window_mode(false);
+            overlay.set_has_highlight(false);
+            overlay.set_highlight_title("".into());
+            if let Err(err) = enter_editor_workspace(
+                &overlay,
+                &frozen_cb,
+                &draft_cb,
+                &preview_epoch_cb,
+                frozen_frame,
+                region.to_selection(scale),
+                scale,
+                "窗口截图已就绪：可直接标注；拖动可移动选区",
             ) {
-                capture_flow::RegionOutcome::Captured { result, .. } => match result.outcome {
-                    Ok(frame) => {
-                        let size = (frame.width, frame.height);
-                        latest_cb.set(frame.clone());
-                        annotation_window.open(frame);
-                        app.set_has_capture(true);
-                        format!(
-                            "窗口截图就绪：{}×{} 物理像素（{}）",
-                            size.0,
-                            size.1,
-                            candidates[idx].display_name()
-                        )
-                    }
-                    Err(err) => format!("{err}"),
-                },
-                capture_flow::RegionOutcome::Cancelled => "已取消窗口截图".into(),
-            };
-            app.set_status(status.into());
+                overlay.set_window_mode(true);
+                app.set_status(format!("窗口截图无法进入标注：{err}").into());
+                return;
+            }
+            app.set_status(
+                format!(
+                    "窗口截图就绪：{}×{} 物理像素（{title}），可直接标注",
+                    region.width, region.height
+                )
+                .into(),
+            );
         });
     }
 
@@ -1665,54 +1716,19 @@ fn open_region_overlay(
             }
 
             // 松开只落定可编辑草稿，不裁最终输出也不更新最近截图；交付时才确认。
-            let new_draft = match RegionDraft::from_frozen(&frozen_frame, selection, scale_factor) {
-                Ok(new_draft) => new_draft,
-                Err(err) => {
-                    if let Ok(mut slot) = frozen_cb.lock() {
-                        *slot = Some(frozen_frame);
-                    }
-                    overlay.set_draft_status(format!("{err}").into());
-                    app.set_status(format!("选区无效：{err}").into());
-                    return;
-                }
-            };
-            let base = new_draft.session().base().clone();
-            let style = new_draft.session().style();
-            let physical = new_draft.region();
-            let viewport = (
-                frozen_frame.width as f32 / scale_factor,
-                frozen_frame.height as f32 / scale_factor,
-            );
-            let toolbar = place_toolbar(selection, viewport, (760.0, 90.0), 8.0, 8.0);
-            if let Ok(mut slot) = draft_cb.lock() {
-                *slot = Some(new_draft);
-            } else {
-                app.set_status("区域截图状态异常，请重试".into());
-                return;
+            if let Err(err) = enter_editor_workspace(
+                &overlay,
+                &frozen_cb,
+                &draft_cb,
+                &preview_epoch_cb,
+                frozen_frame,
+                selection,
+                scale_factor,
+                "拖动可移动整个选区；点标注工具或按快捷键开始标注",
+            ) {
+                overlay.set_draft_status(err.clone().into());
+                app.set_status(format!("选区无效：{err}").into());
             }
-            preview_epoch_cb.begin();
-            overlay.set_draft_preview(frame_to_image(&base));
-            overlay.set_draft_physical_width(physical.width as f32);
-            overlay.set_draft_physical_height(physical.height as f32);
-            overlay.set_annotation_color(slint_color(style.color));
-            overlay.set_annotation_stroke_width(style.size.stroke_width());
-            overlay.set_color_index(0);
-            overlay.set_size_index(1);
-            overlay.set_active_tool(0);
-            overlay.set_can_undo(false);
-            overlay.set_can_redo(false);
-            clear_draft_selection(&overlay);
-            overlay.set_has_text_anchor(false);
-            overlay.set_text_input("".into());
-            overlay.set_dragging(false);
-            overlay.set_preview_pending(false);
-            overlay.set_delivering(false);
-            overlay.set_toolbar_x(toolbar.x);
-            overlay.set_toolbar_y(toolbar.y);
-            overlay.set_toolbar_width(toolbar.width);
-            overlay.set_toolbar_height(toolbar.height);
-            overlay.set_editing(true);
-            overlay.set_draft_status("可直接在选区内标注；复制、保存或贴图后完成".into());
         });
     }
 
@@ -1735,7 +1751,13 @@ fn open_region_overlay(
                 overlay.set_preview_pending(false);
                 overlay.set_draft_preview(slint::Image::default());
                 overlay.set_frozen(slint::Image::default());
+                overlay.set_toolbar_manual(false);
                 overlay.set_has_text_anchor(false);
+                overlay.set_size_label_visible(false);
+                overlay.set_hovered_handle(-1);
+                overlay.set_resizing(false);
+                overlay.set_moving_region(false);
+                overlay.set_picker_visible(false);
                 overlay.set_text_input("".into());
                 clear_draft_selection(&overlay);
                 if let Ok(mut slot) = frozen_cb.lock() {
@@ -1746,6 +1768,8 @@ fn open_region_overlay(
                 }
                 let status = if mode == OverlayMode::Long {
                     "已取消长截图，未产生图像"
+                } else if mode == OverlayMode::Full {
+                    "已取消全屏截图，未产生图像"
                 } else if mode == OverlayMode::Window {
                     "已取消窗口截图，未产生图像"
                 } else {
@@ -1769,6 +1793,45 @@ fn open_region_overlay(
         Ok(mut slot) => *slot = Some(frame),
         Err(_) => {
             app.set_status("截图状态异常，请重试".into());
+            return;
+        }
+    }
+    // 全屏不需要拖选：抓屏结果直接作为整屏草稿，首帧显示时工具栏和选区已在编辑态。
+    if mode == OverlayMode::Full {
+        let full_frame = match frozen.lock() {
+            Ok(mut slot) => slot.take(),
+            Err(_) => {
+                app.set_status("截图状态异常，请重试".into());
+                return;
+            }
+        };
+        let Some(full_frame) = full_frame else {
+            app.set_status("全屏截图已失效，请重新截图".into());
+            return;
+        };
+        let reported_scale = full_frame.scale_factor;
+        let scale = if reported_scale.is_finite() && reported_scale > 0.0 {
+            reported_scale
+        } else {
+            overlay.window().scale_factor()
+        };
+        let selection = Selection {
+            x: 0.0,
+            y: 0.0,
+            width: full_frame.width as f32 / scale,
+            height: full_frame.height as f32 / scale,
+        };
+        if let Err(err) = enter_editor_workspace(
+            &overlay,
+            &frozen,
+            &draft,
+            &draft_preview_epoch,
+            full_frame,
+            selection,
+            scale,
+            "全屏截图已就绪：点标注工具或按快捷键开始绘制",
+        ) {
+            app.set_status(format!("全屏截图无法进入标注：{err}").into());
             return;
         }
     }
@@ -1818,10 +1881,21 @@ fn open_region_overlay(
     });
     let prompt = match mode {
         OverlayMode::Region => "区域截图：拖动选择范围，Esc 取消",
+        OverlayMode::Full => "全屏截图：可直接标注，Esc 取消",
         OverlayMode::Window => "窗口截图：移动鼠标选择窗口，点击确认，Esc 取消",
         OverlayMode::Long => "长截图：拖动选择滚动区域，Esc 取消",
     };
-    app.set_status(prompt.into());
+    if mode == OverlayMode::Full {
+        app.set_status(
+            format!(
+                "全屏截图已就绪：{}×{} 物理像素，可直接标注",
+                frame_size.0, frame_size.1
+            )
+            .into(),
+        );
+    } else {
+        app.set_status(prompt.into());
+    }
 }
 
 /// 恢复并置前显示主窗口；仅在需要时改变最小化/可见状态，避免多余的窗口状态切换引发布局闪动。
@@ -2046,7 +2120,360 @@ fn clear_draft_selection(overlay: &RegionOverlay) {
     overlay.set_draft_selection_h(0.0);
 }
 
-/// 区域编辑态的异步预览：过期代次丢弃，完成后撤掉橡皮筋。
+#[derive(Default)]
+struct PickerUiState {
+    hex: bool,
+    side: Option<picker::MagnifierSide>,
+    drawing: bool,
+    visible: bool,
+    sample: Option<PixelSample>,
+    pre_draft: Option<Arc<Frame>>,
+}
+
+/// 草稿预览泵：渲染线程可能慢于鼠标；在途时只保留最新任务，防止线程积压和旧帧抖动。
+struct DraftPreviewJob {
+    weak_overlay: slint::Weak<RegionOverlay>,
+    frozen: Arc<Frame>,
+    snapshot: DraftSnapshot,
+    request: u64,
+}
+
+#[derive(Default)]
+struct DraftPreviewQueue {
+    in_flight: bool,
+    pending: Option<DraftPreviewJob>,
+}
+
+static DRAFT_PREVIEW_QUEUE: Mutex<DraftPreviewQueue> = Mutex::new(DraftPreviewQueue {
+    in_flight: false,
+    pending: None,
+});
+
+fn hide_picker(overlay: &RegionOverlay, state: &Arc<Mutex<PickerUiState>>) {
+    if let Ok(mut s) = state.lock() {
+        s.visible = false;
+        s.sample = None;
+        s.side = None;
+    }
+    overlay.set_picker_visible(false);
+}
+
+fn bitmap_to_image(bitmap: &picker::MagnifierBitmap) -> slint::Image {
+    let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+        &bitmap.rgba,
+        bitmap.width,
+        bitmap.height,
+    );
+    slint::Image::from_rgba8(buffer)
+}
+
+/// 初始拖选阶段直接由逻辑选区换算最终物理矩形，只发布 Rust 算好的尺寸和位置。
+fn update_live_size_label(overlay: &RegionOverlay, scale: f32, frozen_size: (u32, u32)) {
+    if overlay.get_editing() {
+        return;
+    }
+    let selection = Selection {
+        x: overlay.get_sel_x(),
+        y: overlay.get_sel_y(),
+        width: overlay.get_sel_w(),
+        height: overlay.get_sel_h(),
+    };
+    let Some(region) = selection.to_region(scale, frozen_size).ok() else {
+        overlay.set_size_label_visible(false);
+        return;
+    };
+    if selection.width <= 0.0 || selection.height <= 0.0 {
+        overlay.set_size_label_visible(false);
+        return;
+    }
+    let viewport = (frozen_size.0 as f32 / scale, frozen_size.1 as f32 / scale);
+    let Some((x, y)) = place_size_label(
+        selection,
+        viewport,
+        (SIZE_LABEL_WIDTH, SIZE_LABEL_HEIGHT),
+        None,
+        8.0,
+        8.0,
+    ) else {
+        overlay.set_size_label_visible(false);
+        return;
+    };
+    overlay.set_size_label_text(format_physical_size(region).into());
+    overlay.set_size_label_x(x);
+    overlay.set_size_label_y(y);
+    overlay.set_size_label_width(SIZE_LABEL_WIDTH);
+    overlay.set_size_label_height(SIZE_LABEL_HEIGHT);
+    overlay.set_size_label_visible(true);
+}
+
+/// 将草稿的生效快照（含未提交调整预览）发布给遮罩；Slint 不计算边界。
+fn publish_draft_geometry(overlay: &RegionOverlay, draft: &RegionDraft) {
+    let snapshot = draft.effective_snapshot();
+    let scale = draft.scale_factor();
+    let selection = snapshot.region.to_selection(scale);
+    let viewport = visible_controls_viewport((draft.frozen().width, draft.frozen().height), scale);
+    overlay.set_sel_x(selection.x);
+    overlay.set_sel_y(selection.y);
+    overlay.set_sel_w(selection.width);
+    overlay.set_sel_h(selection.height);
+    overlay.set_draft_physical_width(snapshot.region.width as f32);
+    overlay.set_draft_physical_height(snapshot.region.height as f32);
+    let toolbar = effective_toolbar_rect(overlay, selection, viewport);
+    if let Some((lx, ly)) = place_size_label(
+        selection,
+        viewport,
+        (SIZE_LABEL_WIDTH, SIZE_LABEL_HEIGHT),
+        Some(toolbar),
+        8.0,
+        8.0,
+    ) {
+        overlay.set_size_label_text(format_physical_size(snapshot.region).into());
+        overlay.set_size_label_x(lx);
+        overlay.set_size_label_y(ly);
+        overlay.set_size_label_visible(true);
+    } else {
+        overlay.set_size_label_visible(false);
+    }
+    publish_toolbar_layout(overlay, toolbar, selection, viewport);
+    overlay.set_can_undo(draft.can_undo());
+    overlay.set_can_redo(draft.can_redo());
+}
+
+/// 未手动摆放时由选区重新自动定位；手动摆放后选区变化不回弹，只做工作区夹取。
+fn effective_toolbar_rect(
+    overlay: &RegionOverlay,
+    selection: Selection,
+    viewport: (f32, f32),
+) -> ToolbarRect {
+    let automatic = place_toolbar(selection, viewport, REGION_TOOLBAR_SIZE, 8.0, 8.0);
+    let manual = overlay
+        .get_toolbar_manual()
+        .then(|| (overlay.get_toolbar_x(), overlay.get_toolbar_y()));
+    resolve_toolbar(automatic, manual, viewport, 8.0)
+}
+
+/// 悬浮工具栏及其附件共用一次布局发布：工具栏矩形与状态条纵向位置始终配套。
+fn publish_toolbar_layout(
+    overlay: &RegionOverlay,
+    toolbar: ToolbarRect,
+    selection: Selection,
+    viewport: (f32, f32),
+) {
+    overlay.set_toolbar_x(toolbar.x);
+    overlay.set_toolbar_y(toolbar.y);
+    overlay.set_toolbar_width(toolbar.width);
+    overlay.set_toolbar_height(toolbar.height);
+    overlay.set_draft_status_y(place_toolbar_status_y(toolbar, selection, viewport, 8.0));
+}
+
+/// 位图与其对应的物理 Region 必须原子发布；几何移动时旧位图保持原来的逻辑尺寸和位置。
+fn publish_draft_preview(overlay: &RegionOverlay, frame: &Frame, region: Region) {
+    // 全屏首帧在遮罩 show 前发布，窗口因子此时可能还是占位 1.0；帧自身保留抓屏 DPI，
+    // 用它计算逻辑预览，首帧才不会按实际 DPI 再放大一次，标注后的重渲染也沿用同一规则。
+    let shown = preview_logical_selection(frame, region);
+    overlay.set_draft_preview_x(shown.x);
+    overlay.set_draft_preview_y(shown.y);
+    overlay.set_draft_preview_w(shown.width);
+    overlay.set_draft_preview_h(shown.height);
+    overlay.set_draft_preview(frame_to_image(frame));
+}
+
+/// 只读取原始冻结帧并生成小位图；不调用标注渲染，不触碰历史或交付状态。
+fn update_picker_at(
+    overlay: &RegionOverlay,
+    draft_slot: &Arc<Mutex<Option<RegionDraft>>>,
+    frozen_source: &Arc<Mutex<Option<Frame>>>,
+    state: &Arc<Mutex<PickerUiState>>,
+    pointer: (f32, f32),
+) {
+    if overlay.get_window_mode() || overlay.get_delivering() || overlay.get_has_text_anchor() {
+        hide_picker(overlay, state);
+        return;
+    }
+    let (drawing, hex, previous_side, frozen) = {
+        let Ok(mut st) = state.lock() else {
+            overlay.set_picker_visible(false);
+            return;
+        };
+        if st.drawing {
+            st.visible = false;
+            st.sample = None;
+            st.side = None;
+            overlay.set_picker_visible(false);
+            return;
+        }
+        let guard = draft_slot.lock().ok();
+        let frozen = match guard.as_ref().and_then(|g| g.as_ref()) {
+            Some(d) => Some(d.frozen_arc()),
+            None => {
+                if st.pre_draft.is_none() {
+                    st.pre_draft = frozen_source
+                        .lock()
+                        .ok()
+                        .and_then(|g| g.as_ref().map(|f| Arc::new(f.clone())));
+                }
+                st.pre_draft.clone()
+            }
+        };
+        (st.drawing, st.hex, st.side, frozen)
+    };
+    let _ = drawing;
+    let Some(frozen) = frozen else {
+        hide_picker(overlay, state);
+        return;
+    };
+    let scale = overlay.window().scale_factor();
+    let Some(x) = logical_to_pixel_index(pointer.0, scale, frozen.width) else {
+        hide_picker(overlay, state);
+        return;
+    };
+    let Some(y) = logical_to_pixel_index(pointer.1, scale, frozen.height) else {
+        hide_picker(overlay, state);
+        return;
+    };
+    if overlay.get_editing()
+        && let Ok(guard) = draft_slot.lock()
+        && let Some(d) = guard.as_ref()
+    {
+        update_live_size_label_for_edit(overlay, d);
+        if !d.is_adjusting_geometry() {
+            let selection = d.effective_snapshot().region.to_selection(scale);
+            let inside = pointer.0 >= selection.x
+                && pointer.0 <= selection.x + selection.width
+                && pointer.1 >= selection.y
+                && pointer.1 <= selection.y + selection.height;
+            if !inside {
+                drop(guard);
+                hide_picker(overlay, state);
+                return;
+            }
+        }
+    }
+    let Some(sample) = picker::sample_pixel(&frozen, x, y) else {
+        hide_picker(overlay, state);
+        return;
+    };
+    let cell_px = picker::magnifier_cell_px(scale);
+    let Some(bitmap) = picker::magnify(&frozen, (x, y), cell_px) else {
+        hide_picker(overlay, state);
+        return;
+    };
+    let grid = picker::magnifier_grid_logical(scale);
+    let widget = (picker::MAGNIFIER_LOGICAL_SIDE.max(grid), grid + 48.0);
+    let viewport = (frozen.width as f32 / scale, frozen.height as f32 / scale);
+    let toolbar = if overlay.get_editing() {
+        Some(LogicalRect {
+            x: overlay.get_toolbar_x(),
+            y: overlay.get_toolbar_y(),
+            width: overlay.get_toolbar_width(),
+            height: overlay.get_toolbar_height(),
+        })
+    } else {
+        None
+    };
+    let sw = overlay.get_sel_w();
+    let sh = overlay.get_sel_h();
+    let selection = if sw > 0.0 && sh > 0.0 {
+        Some(LogicalRect {
+            x: overlay.get_sel_x(),
+            y: overlay.get_sel_y(),
+            width: sw,
+            height: sh,
+        })
+    } else {
+        None
+    };
+    let Some(placed) =
+        picker::place_magnifier(pointer, viewport, widget, toolbar, selection, previous_side)
+    else {
+        hide_picker(overlay, state);
+        return;
+    };
+    let format = if hex {
+        ColorFormat::Hex
+    } else {
+        ColorFormat::Rgb
+    };
+    let readout = format.format(sample.color);
+    let image = bitmap_to_image(&bitmap);
+    overlay.set_picker_grid_side(grid);
+    overlay.set_picker_width(widget.0);
+    overlay.set_picker_height(widget.1);
+    overlay.set_picker_x(placed.x);
+    overlay.set_picker_y(placed.y);
+    overlay.set_picker_image(image);
+    overlay.set_picker_coordinate(format!("({}, {})", sample.x, sample.y).into());
+    overlay.set_picker_color_text(readout.into());
+    overlay.set_picker_swatch(slint::Color::from_rgb_u8(
+        sample.color.r,
+        sample.color.g,
+        sample.color.b,
+    ));
+    overlay.set_picker_visible(true);
+    if let Ok(mut st) = state.lock() {
+        st.visible = true;
+        st.sample = Some(sample);
+        st.side = Some(placed.side);
+    }
+}
+
+fn update_live_size_label_for_edit(overlay: &RegionOverlay, draft: &RegionDraft) {
+    let snapshot = draft.effective_snapshot();
+    let selection = snapshot.region.to_selection(draft.scale_factor());
+    let viewport = visible_controls_viewport(
+        (draft.frozen().width, draft.frozen().height),
+        draft.scale_factor(),
+    );
+    let toolbar = effective_toolbar_rect(overlay, selection, viewport);
+    overlay.set_draft_status_y(place_toolbar_status_y(toolbar, selection, viewport, 8.0));
+    let Some((lx, ly)) = place_size_label(
+        selection,
+        viewport,
+        (SIZE_LABEL_WIDTH, SIZE_LABEL_HEIGHT),
+        Some(toolbar),
+        8.0,
+        8.0,
+    ) else {
+        overlay.set_size_label_visible(false);
+        return;
+    };
+    overlay.set_size_label_text(format_physical_size(snapshot.region).into());
+    overlay.set_size_label_x(lx);
+    overlay.set_size_label_y(ly);
+    overlay.set_size_label_visible(true);
+}
+
+/// 握把拖动期间只移动视图中的工具栏，不改草稿、选区、历史或标注；位置按工作区实时夹取。
+fn drag_region_toolbar(
+    overlay: &RegionOverlay,
+    draft_slot: &Arc<Mutex<Option<RegionDraft>>>,
+    drag: ToolbarDrag,
+    pointer: (f32, f32),
+) {
+    let Ok(guard) = draft_slot.lock() else {
+        return;
+    };
+    let Some(draft) = guard.as_ref() else {
+        return;
+    };
+    let viewport = visible_controls_viewport(
+        (draft.frozen().width, draft.frozen().height),
+        draft.scale_factor(),
+    );
+    let size = (overlay.get_toolbar_width(), overlay.get_toolbar_height());
+    let next = drag_toolbar_position(drag, pointer, size, viewport, 8.0);
+    let previous = (overlay.get_toolbar_x(), overlay.get_toolbar_y());
+    if (next.0 - previous.0).abs() > 0.001 || (next.1 - previous.1).abs() > 0.001 {
+        overlay.set_toolbar_x(next.0);
+        overlay.set_toolbar_y(next.1);
+        overlay.set_toolbar_manual(true);
+    }
+    if overlay.get_toolbar_manual() {
+        update_live_size_label_for_edit(overlay, draft);
+    }
+}
+
+/// 区域编辑态的异步预览：一个渲染在途，拖动期间只保留最新请求；过期结果不发布。
 fn request_draft_preview(
     weak_overlay: slint::Weak<RegionOverlay>,
     draft: Arc<Mutex<Option<RegionDraft>>>,
@@ -2065,27 +2492,55 @@ fn request_draft_preview(
             }
             return;
         };
-        (
-            draft.session().base().clone(),
-            draft.session().annotations().to_vec(),
-        )
+        (draft.frozen_arc(), draft.effective_snapshot())
     };
-    let request = epoch.begin();
-    let epoch_thread = Arc::clone(&epoch);
+    let job = DraftPreviewJob {
+        weak_overlay,
+        frozen: snapshot.0,
+        snapshot: snapshot.1,
+        request: epoch.begin(),
+    };
+    let start = match DRAFT_PREVIEW_QUEUE.lock() {
+        Ok(mut queue) => {
+            if queue.in_flight {
+                queue.pending = Some(job);
+                None
+            } else {
+                queue.in_flight = true;
+                Some(job)
+            }
+        }
+        Err(_) => None,
+    };
+    if let Some(job) = start {
+        spawn_draft_preview(job, epoch);
+    }
+}
+
+fn spawn_draft_preview(job: DraftPreviewJob, epoch: Arc<capture_flow::Epoch>) {
     thread::spawn(move || {
-        let result = annotate::render(&snapshot.0, &snapshot.1);
+        let shown_region = job.snapshot.region;
+        let result =
+            annotate::render_in_region(&job.frozen, shown_region, &job.snapshot.annotations);
         let _ = slint::invoke_from_event_loop(move || {
-            if !epoch_thread.is_current(request) {
-                return;
+            if epoch.is_current(job.request)
+                && let Some(overlay) = job.weak_overlay.upgrade()
+            {
+                match result {
+                    Ok(frame) => publish_draft_preview(&overlay, &frame, shown_region),
+                    Err(err) => overlay.set_draft_status(format!("{err}").into()),
+                }
+                overlay.set_preview_pending(false);
             }
-            let Some(overlay) = weak_overlay.upgrade() else {
-                return;
-            };
-            match result {
-                Ok(frame) => overlay.set_draft_preview(frame_to_image(&frame)),
-                Err(err) => overlay.set_draft_status(format!("{err}").into()),
+            let next = DRAFT_PREVIEW_QUEUE
+                .lock()
+                .ok()
+                .and_then(|mut queue| queue.pending.take());
+            if let Some(next) = next {
+                spawn_draft_preview(next, epoch);
+            } else if let Ok(mut queue) = DRAFT_PREVIEW_QUEUE.lock() {
+                queue.in_flight = false;
             }
-            overlay.set_preview_pending(false);
         });
     });
 }
@@ -2105,6 +2560,12 @@ fn finish_region_delivery(
     overlay.set_draft_preview(slint::Image::default());
     overlay.set_frozen(slint::Image::default());
     overlay.set_has_text_anchor(false);
+    overlay.set_size_label_visible(false);
+    overlay.set_hovered_handle(-1);
+    overlay.set_resizing(false);
+    overlay.set_moving_region(false);
+    overlay.set_toolbar_manual(false);
+    overlay.set_picker_visible(false);
     clear_draft_selection(overlay);
     if let Ok(mut slot) = draft.lock() {
         *slot = None;
@@ -2123,21 +2584,513 @@ fn bind_region_editor(
     preview_epoch: Arc<capture_flow::Epoch>,
     output_epoch: Arc<capture_flow::Epoch>,
     settings: Arc<Mutex<Settings>>,
+    frozen_source: Arc<Mutex<Option<Frame>>>,
+    allow_picker: bool,
 ) {
+    let picker_state = Arc::new(Mutex::new(PickerUiState::default()));
+    // 抓取状态只属于当前遮罩会话；按下、移动、松手都从同一抓取偏移换算，不进入草稿历史。
+    let toolbar_drag: Rc<Cell<Option<ToolbarDrag>>> = Rc::new(Cell::new(None));
+    {
+        let weak = overlay.as_weak();
+        let drag_state = Rc::clone(&toolbar_drag);
+        overlay.on_toolbar_drag_started(move |x, y| {
+            let Some(overlay) = weak.upgrade() else {
+                return;
+            };
+            if !overlay.get_editing() || overlay.get_has_text_anchor() || overlay.get_delivering() {
+                drag_state.set(None);
+                return;
+            }
+            drag_state.set(Some(ToolbarDrag::begin(
+                (overlay.get_toolbar_x(), overlay.get_toolbar_y()),
+                (x, y),
+            )));
+        });
+    }
+    for finish in [false, true] {
+        let weak = overlay.as_weak();
+        let draft_ui = Arc::clone(&draft);
+        let state = Arc::clone(&picker_state);
+        let drag_state = Rc::clone(&toolbar_drag);
+        let handler = move |x, y| {
+            let Some(overlay) = weak.upgrade() else {
+                drag_state.set(None);
+                return;
+            };
+            let Some(drag) = drag_state.get() else {
+                return;
+            };
+            if !overlay.get_editing() || overlay.get_has_text_anchor() || overlay.get_delivering() {
+                drag_state.set(None);
+                return;
+            }
+            drag_region_toolbar(&overlay, &draft_ui, drag, (x, y));
+            hide_picker(&overlay, &state);
+            if finish {
+                drag_state.set(None);
+            }
+        };
+        if finish {
+            overlay.on_toolbar_drag_ended(handler);
+        } else {
+            overlay.on_toolbar_drag_moved(handler);
+        }
+    }
+    {
+        let weak = overlay.as_weak();
+        let draft_ui = Arc::clone(&draft);
+        let frozen_ui = Arc::clone(&frozen_source);
+        let state = Arc::clone(&picker_state);
+        overlay.on_pointer_hover(move |x, y| {
+            let Some(overlay) = weak.upgrade() else {
+                return;
+            };
+            if !overlay.get_resizing() {
+                overlay.set_hovered_handle(-1);
+            }
+            if !allow_picker {
+                return;
+            }
+            if !overlay.get_editing() && !overlay.get_window_mode() {
+                let dims = frozen_ui
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(|f| (f.width, f.height)));
+                if let Some(dims) = dims {
+                    update_live_size_label(&overlay, overlay.window().scale_factor(), dims);
+                }
+            }
+            update_picker_at(&overlay, &draft_ui, &frozen_ui, &state, (x, y));
+        });
+    }
+    {
+        let weak = overlay.as_weak();
+        let draft_ui = Arc::clone(&draft);
+        let frozen_ui = Arc::clone(&frozen_source);
+        let state = Arc::clone(&picker_state);
+        overlay.on_resize_hover(move |x, y| {
+            let Some(overlay) = weak.upgrade() else {
+                return;
+            };
+            let handle = draft_ui
+                .lock()
+                .ok()
+                .and_then(|g| {
+                    g.as_ref()
+                        .map(|d| for_resize_hover(d, (x, y), overlay.window().scale_factor()))
+                })
+                .flatten();
+            overlay.set_hovered_handle(handle.map(resize_handle_to_index).unwrap_or(-1));
+            if allow_picker {
+                update_picker_at(&overlay, &draft_ui, &frozen_ui, &state, (x, y));
+            }
+        });
+        let weak = overlay.as_weak();
+        let draft_ui = Arc::clone(&draft);
+        overlay.on_resize_pressed(move |x, y| {
+            let Some(overlay) = weak.upgrade() else {
+                return;
+            };
+            if !overlay.get_editing() || overlay.get_delivering() || overlay.get_has_text_anchor() {
+                return;
+            }
+            let started = {
+                let Ok(mut guard) = draft_ui.lock() else {
+                    return;
+                };
+                let Some(draft) = guard.as_mut() else {
+                    return;
+                };
+                let Some(handle) = for_resize_hover(draft, (x, y), overlay.window().scale_factor())
+                else {
+                    return;
+                };
+                if draft.begin_resize(handle) {
+                    draft.clear_selection();
+                    draft.set_text_anchor(None);
+                    overlay.set_hovered_handle(resize_handle_to_index(handle));
+                    true
+                } else {
+                    false
+                }
+            };
+            if started {
+                overlay.set_resizing(true);
+                overlay.set_preview_pending(false);
+                overlay.set_draft_status("拖动调整选区；Esc 取消本次调整".into());
+            }
+        });
+        let weak = overlay.as_weak();
+        let draft_ui = Arc::clone(&draft);
+        let epoch = Arc::clone(&preview_epoch);
+        let frozen_ui = Arc::clone(&frozen_source);
+        let state = Arc::clone(&picker_state);
+        overlay.on_resize_dragged(move |x, y| {
+            let Some(overlay) = weak.upgrade() else {
+                return;
+            };
+            let changed = {
+                let Ok(mut guard) = draft_ui.lock() else {
+                    return;
+                };
+                let Some(draft) = guard.as_mut() else {
+                    return;
+                };
+                if !draft.is_resizing() {
+                    return;
+                }
+                let viewport = (draft.frozen().width, draft.frozen().height);
+                if draft.update_resize((x, y), viewport, (1, 1)).is_none() {
+                    return;
+                }
+                publish_draft_geometry(&overlay, draft);
+                overlay.set_hovered_handle(
+                    draft
+                        .resize_handle()
+                        .map(resize_handle_to_index)
+                        .unwrap_or(-1),
+                );
+                true
+            };
+            if changed {
+                request_draft_preview(weak.clone(), Arc::clone(&draft_ui), Arc::clone(&epoch));
+            }
+            if allow_picker {
+                update_picker_at(&overlay, &draft_ui, &frozen_ui, &state, (x, y));
+            }
+        });
+        let weak = overlay.as_weak();
+        let draft_ui = Arc::clone(&draft);
+        let epoch = Arc::clone(&preview_epoch);
+        let frozen_ui = Arc::clone(&frozen_source);
+        let state = Arc::clone(&picker_state);
+        overlay.on_resize_released(move |x, y| {
+            let Some(overlay) = weak.upgrade() else {
+                return;
+            };
+            let outcome = {
+                let Ok(mut guard) = draft_ui.lock() else {
+                    return;
+                };
+                let Some(draft) = guard.as_mut() else {
+                    return;
+                };
+                if !draft.is_resizing() {
+                    return;
+                }
+                let viewport = (draft.frozen().width, draft.frozen().height);
+                draft.update_resize((x, y), viewport, (1, 1));
+                let changed = draft.commit_resize();
+                publish_draft_geometry(&overlay, draft);
+                changed
+            };
+            overlay.set_resizing(false);
+            overlay.set_hovered_handle(-1);
+            overlay.set_draft_status(if outcome {
+                "已调整选区".into()
+            } else {
+                "选区尺寸未改变".into()
+            });
+            request_draft_preview(weak.clone(), Arc::clone(&draft_ui), Arc::clone(&epoch));
+            if allow_picker {
+                update_picker_at(&overlay, &draft_ui, &frozen_ui, &state, (x, y));
+            }
+        });
+        let weak = overlay.as_weak();
+        let draft_ui = Arc::clone(&draft);
+        let epoch = Arc::clone(&preview_epoch);
+        let state = Arc::clone(&picker_state);
+        overlay.on_resize_cancelled(move || {
+            let Some(overlay) = weak.upgrade() else {
+                return;
+            };
+            let cancelled = {
+                let Ok(mut guard) = draft_ui.lock() else {
+                    return;
+                };
+                let Some(draft) = guard.as_mut() else {
+                    return;
+                };
+                if !draft.cancel_resize() {
+                    return;
+                }
+                publish_draft_geometry(&overlay, draft);
+                true
+            };
+            if cancelled {
+                overlay.set_resizing(false);
+                overlay.set_hovered_handle(-1);
+                overlay.set_draft_status("已取消本次选区调整".into());
+                request_draft_preview(weak.clone(), Arc::clone(&draft_ui), Arc::clone(&epoch));
+                hide_picker(&overlay, &state);
+            }
+        });
+    }
+    {
+        let weak = overlay.as_weak();
+        let draft_ui = Arc::clone(&draft);
+        let frozen_ui = Arc::clone(&frozen_source);
+        let state = Arc::clone(&picker_state);
+        overlay.on_region_move_pressed(move |x, y| {
+            let Some(overlay) = weak.upgrade() else {
+                return;
+            };
+            if !overlay.get_editing() || overlay.get_delivering() || overlay.get_has_text_anchor() {
+                return;
+            }
+            let started = {
+                let Ok(mut guard) = draft_ui.lock() else {
+                    return;
+                };
+                let Some(draft) = guard.as_mut() else {
+                    return;
+                };
+                if draft.begin_move((x, y)) {
+                    draft.clear_selection();
+                    draft.set_text_anchor(None);
+                    true
+                } else {
+                    false
+                }
+            };
+            if started {
+                overlay.set_moving_region(true);
+                overlay.set_preview_pending(false);
+                overlay.set_draft_status("拖动移动选区；Esc 取消本次移动".into());
+                if let Ok(mut st) = state.lock() {
+                    st.drawing = false;
+                }
+                if allow_picker {
+                    update_picker_at(&overlay, &draft_ui, &frozen_ui, &state, (x, y));
+                }
+            }
+        });
+        let weak = overlay.as_weak();
+        let draft_ui = Arc::clone(&draft);
+        let epoch = Arc::clone(&preview_epoch);
+        let frozen_ui = Arc::clone(&frozen_source);
+        let state = Arc::clone(&picker_state);
+        overlay.on_region_move_dragged(move |x, y| {
+            let Some(overlay) = weak.upgrade() else {
+                return;
+            };
+            let changed = {
+                let Ok(mut guard) = draft_ui.lock() else {
+                    return;
+                };
+                let Some(draft) = guard.as_mut() else {
+                    return;
+                };
+                if !draft.is_moving() {
+                    return;
+                }
+                let viewport = (draft.frozen().width, draft.frozen().height);
+                if draft.update_move((x, y), viewport).is_none() {
+                    return;
+                }
+                publish_draft_geometry(&overlay, draft);
+                true
+            };
+            if changed {
+                request_draft_preview(weak.clone(), Arc::clone(&draft_ui), Arc::clone(&epoch));
+            }
+            if allow_picker {
+                update_picker_at(&overlay, &draft_ui, &frozen_ui, &state, (x, y));
+            }
+        });
+        let weak = overlay.as_weak();
+        let draft_ui = Arc::clone(&draft);
+        let epoch = Arc::clone(&preview_epoch);
+        let frozen_ui = Arc::clone(&frozen_source);
+        let state = Arc::clone(&picker_state);
+        overlay.on_region_move_released(move |x, y| {
+            let Some(overlay) = weak.upgrade() else {
+                return;
+            };
+            let outcome = {
+                let Ok(mut guard) = draft_ui.lock() else {
+                    return;
+                };
+                let Some(draft) = guard.as_mut() else {
+                    return;
+                };
+                if !draft.is_moving() {
+                    return;
+                }
+                let viewport = (draft.frozen().width, draft.frozen().height);
+                draft.update_move((x, y), viewport);
+                let changed = draft.commit_move();
+                publish_draft_geometry(&overlay, draft);
+                changed
+            };
+            overlay.set_moving_region(false);
+            overlay.set_draft_status(if outcome {
+                "已移动选区".into()
+            } else {
+                "选区位置未改变".into()
+            });
+            request_draft_preview(weak.clone(), Arc::clone(&draft_ui), Arc::clone(&epoch));
+            if allow_picker {
+                update_picker_at(&overlay, &draft_ui, &frozen_ui, &state, (x, y));
+            }
+        });
+        let weak = overlay.as_weak();
+        let draft_ui = Arc::clone(&draft);
+        let epoch = Arc::clone(&preview_epoch);
+        let state = Arc::clone(&picker_state);
+        overlay.on_region_move_cancelled(move || {
+            let Some(overlay) = weak.upgrade() else {
+                return;
+            };
+            let cancelled = {
+                let Ok(mut guard) = draft_ui.lock() else {
+                    return;
+                };
+                let Some(draft) = guard.as_mut() else {
+                    return;
+                };
+                if !draft.cancel_move() {
+                    return;
+                }
+                publish_draft_geometry(&overlay, draft);
+                true
+            };
+            if cancelled {
+                overlay.set_moving_region(false);
+                overlay.set_hovered_handle(-1);
+                overlay.set_draft_status("已取消本次选区移动".into());
+                request_draft_preview(weak.clone(), Arc::clone(&draft_ui), Arc::clone(&epoch));
+                hide_picker(&overlay, &state);
+            }
+        });
+    }
+    {
+        let weak = overlay.as_weak();
+        let state = Arc::clone(&picker_state);
+        overlay.on_picker_shift_toggle(move || {
+            let Some(overlay) = weak.upgrade() else {
+                return;
+            };
+            if !overlay.get_picker_visible() {
+                return;
+            }
+            let Ok(mut st) = state.lock() else {
+                return;
+            };
+            if !st.visible {
+                return;
+            }
+            st.hex = !st.hex;
+            if let Some(sample) = st.sample {
+                let format = if st.hex {
+                    ColorFormat::Hex
+                } else {
+                    ColorFormat::Rgb
+                };
+                overlay.set_picker_color_text(format.format(sample.color).into());
+            }
+        });
+        let weak = overlay.as_weak();
+        let state = Arc::clone(&picker_state);
+        overlay.on_picker_drawing(move |drawing| {
+            let Some(overlay) = weak.upgrade() else {
+                return;
+            };
+            if drawing {
+                hide_picker(&overlay, &state);
+            }
+            if let Ok(mut st) = state.lock() {
+                st.drawing = drawing;
+            }
+        });
+        let weak = overlay.as_weak();
+        let state = Arc::clone(&picker_state);
+        overlay.on_picker_left_canvas(move || {
+            if let Some(overlay) = weak.upgrade() {
+                hide_picker(&overlay, &state);
+            }
+        });
+        let weak = overlay.as_weak();
+        let state = Arc::clone(&picker_state);
+        overlay.on_picker_copy(move || {
+            let Some(overlay) = weak.upgrade() else {
+                return;
+            };
+            if !overlay.get_picker_visible() {
+                return;
+            }
+            let payload = {
+                let Ok(st) = state.lock() else {
+                    return;
+                };
+                if !st.visible {
+                    return;
+                }
+                let Some(sample) = st.sample else {
+                    return;
+                };
+                Some(
+                    if st.hex {
+                        ColorFormat::Hex
+                    } else {
+                        ColorFormat::Rgb
+                    }
+                    .format(sample.color),
+                )
+            };
+            let Some(value) = payload else {
+                return;
+            };
+            match litecapper::export::clipboard::copy_text(&value) {
+                Ok(()) => overlay.set_draft_status(format!("已复制颜色 {value}").into()),
+                Err(err) => overlay.set_draft_status(format!("复制颜色失败：{err}").into()),
+            }
+        });
+    }
+
+    /// 只沿当前草稿物理边界做手柄命中，UI 不自行判断八个方向。
+    fn for_resize_hover(
+        draft: &RegionDraft,
+        pointer: (f32, f32),
+        scale: f32,
+    ) -> Option<ResizeHandle> {
+        hit_test_resize_handle(draft.region(), pointer, scale, 12.0)
+    }
+
     {
         let weak_overlay = overlay.as_weak();
         let draft_ui = Arc::clone(&draft);
         overlay.on_annotation_tool_changed(move |index| {
-            let Some(tool) = annotate::ToolKind::from_index(index) else {
+            let Some(overlay) = weak_overlay.upgrade() else {
                 return;
             };
-            let Some(overlay) = weak_overlay.upgrade() else {
+            if overlay.get_moving_region() || overlay.get_has_text_anchor() {
+                return;
+            }
+            if index == REGION_MOVE_TOOL {
+                let Ok(mut guard) = draft_ui.lock() else {
+                    return;
+                };
+                let Some(draft) = guard.as_mut() else {
+                    return;
+                };
+                draft.clear_selection();
+                draft.set_text_anchor(None);
+                overlay.set_active_tool(index);
+                overlay.set_preview_pending(false);
+                clear_draft_selection(&overlay);
+                overlay.set_has_text_anchor(false);
+                overlay.set_text_input("".into());
+                overlay.set_draft_status("当前工具：移动选区，在选区内按住拖动".into());
+                return;
+            }
+            let Some(tool) = annotate::ToolKind::from_index(index) else {
                 return;
             };
             if let Ok(mut guard) = draft_ui.lock()
                 && let Some(draft) = guard.as_mut()
             {
-                draft.session_mut().set_tool(tool);
+                draft.set_tool(tool);
                 overlay.set_active_tool(index);
                 overlay.set_preview_pending(false);
                 clear_draft_selection(&overlay);
@@ -2162,7 +3115,7 @@ fn bind_region_editor(
             if let Ok(mut guard) = draft_ui.lock()
                 && let Some(draft) = guard.as_mut()
             {
-                draft.session_mut().set_color(color);
+                draft.set_color(color);
                 overlay.set_color_index(index);
                 overlay.set_annotation_color(slint_color(color));
             }
@@ -2181,7 +3134,7 @@ fn bind_region_editor(
             if let Ok(mut guard) = draft_ui.lock()
                 && let Some(draft) = guard.as_mut()
             {
-                draft.session_mut().set_size(size);
+                draft.set_size(size);
                 overlay.set_size_index(index);
                 overlay.set_annotation_stroke_width(size.stroke_width());
             }
@@ -2216,14 +3169,17 @@ fn bind_region_editor(
                 let end =
                     annotate::view_to_image_clamped((x2, y2), (view_w, view_h), scale, image_size)
                         .unwrap_or(start);
-                let session = draft.session_mut();
-                if !session.add_drag(start, end) {
+                if draft.is_adjusting_geometry() {
+                    overlay.set_preview_pending(false);
+                    return;
+                }
+                if !draft.add_drag(start, end) {
                     overlay.set_preview_pending(false);
                     overlay.set_draft_status("拖动范围太小，未添加标注".into());
                     return;
                 }
-                overlay.set_can_undo(session.can_undo());
-                overlay.set_can_redo(session.can_redo());
+                overlay.set_can_undo(draft.can_undo());
+                overlay.set_can_redo(draft.can_redo());
                 true
             };
             if added {
@@ -2254,11 +3210,11 @@ fn bind_region_editor(
             let image_size = draft.session().base_size();
             match annotate::view_to_image((x, y), (view_w, view_h), scale, image_size) {
                 Some(point) => {
-                    draft.session_mut().set_text_anchor(Some(point));
+                    draft.set_text_anchor(Some(point));
                     overlay.set_draft_status("文字输入：Enter 提交，Esc 取消".into());
                 }
                 None => {
-                    draft.session_mut().set_text_anchor(None);
+                    draft.set_text_anchor(None);
                     overlay.set_has_text_anchor(false);
                     overlay.set_draft_status("请在截图范围内点击定位文字".into());
                 }
@@ -2285,14 +3241,13 @@ fn bind_region_editor(
                 let Some(draft) = guard.as_mut() else {
                     return;
                 };
-                if draft.session().text_anchor().is_none() {
+                if draft.text_anchor().is_none() {
                     overlay.set_draft_status("请先在截图范围内点击文字位置".into());
                     return;
                 }
-                let session = draft.session_mut();
-                let added = session.add_text(&content);
-                overlay.set_can_undo(session.can_undo());
-                overlay.set_can_redo(session.can_redo());
+                let added = draft.add_text(&content);
+                overlay.set_can_undo(draft.can_undo());
+                overlay.set_can_redo(draft.can_redo());
                 added
             };
             if added {
@@ -2320,7 +3275,7 @@ fn bind_region_editor(
             if let Ok(mut guard) = draft_ui.lock()
                 && let Some(draft) = guard.as_mut()
             {
-                draft.session_mut().set_text_anchor(None);
+                draft.set_text_anchor(None);
                 overlay.set_has_text_anchor(false);
                 overlay.set_text_input("".into());
                 overlay.set_draft_status("已取消文字输入".into());
@@ -2342,15 +3297,9 @@ fn bind_region_editor(
                 let Some(draft) = guard.as_mut() else {
                     return;
                 };
-                let session = draft.session_mut();
-                let changed = if is_undo {
-                    session.undo()
-                } else {
-                    session.redo()
-                };
+                let changed = if is_undo { draft.undo() } else { draft.redo() };
                 if changed {
-                    overlay.set_can_undo(session.can_undo());
-                    overlay.set_can_redo(session.can_redo());
+                    publish_draft_geometry(&overlay, draft);
                 }
                 changed
             };
@@ -2402,10 +3351,9 @@ fn bind_region_editor(
                     overlay.set_draft_status("请在截图范围内点击".into());
                     return;
                 };
-                let session = draft.session_mut();
-                let added = session.add_number(point);
-                overlay.set_can_undo(session.can_undo());
-                overlay.set_can_redo(session.can_redo());
+                let added = draft.add_number(point);
+                overlay.set_can_undo(draft.can_undo());
+                overlay.set_can_redo(draft.can_redo());
                 added
             };
             if added {
@@ -2437,13 +3385,11 @@ fn bind_region_editor(
                 let image_size = draft.session().base_size();
                 match annotate::view_to_image((x, y), (view_w, view_h), scale, image_size) {
                     Some(point) => {
-                        let session = draft.session_mut();
-                        session
-                            .select_at(point)
-                            .and_then(|_| session.selected_bounds())
+                        draft.select_at(point);
+                        draft.selected_bounds()
                     }
                     None => {
-                        draft.session_mut().clear_selection();
+                        draft.clear_selection();
                         None
                     }
                 }
@@ -2479,11 +3425,10 @@ fn bind_region_editor(
                 let Some(draft) = guard.as_mut() else {
                     return;
                 };
-                let session = draft.session_mut();
-                let changed = session.delete_selected();
+                let changed = draft.delete_selected();
                 if changed {
-                    overlay.set_can_undo(session.can_undo());
-                    overlay.set_can_redo(session.can_redo());
+                    overlay.set_can_undo(draft.can_undo());
+                    overlay.set_can_redo(draft.can_redo());
                 }
                 changed
             };
@@ -2521,16 +3466,17 @@ fn bind_region_editor(
                 let Some(draft) = guard.as_ref() else {
                     return;
                 };
-                (
-                    draft.session().base().clone(),
-                    draft.session().annotations().to_vec(),
-                )
+                if draft.is_adjusting_geometry() {
+                    return;
+                }
+                (draft.frozen_arc(), draft.snapshot())
             };
             let save_options = settings_ui
                 .lock()
                 .map(|settings| settings.export_options())
                 .unwrap_or_default();
             overlay.set_delivering(true);
+            overlay.set_picker_visible(false);
             overlay.set_draft_status(
                 match delivery {
                     0 => "复制中…",
@@ -2546,7 +3492,11 @@ fn bind_region_editor(
             let draft_thread = Arc::clone(&draft_ui);
             let epoch_thread = Arc::clone(&output_epoch_ui);
             thread::spawn(move || {
-                let rendered = annotate::render(&snapshot.0, &snapshot.1);
+                let rendered = annotate::render_in_region(
+                    &snapshot.0,
+                    snapshot.1.region,
+                    &snapshot.1.annotations,
+                );
                 let _ = slint::invoke_from_event_loop(move || {
                     if !epoch_thread.is_current(request) {
                         return;

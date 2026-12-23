@@ -85,14 +85,15 @@
 |---|---|---|---|---|
 | 入口与界面接线 | main | `src/main/`（当前为单文件 `src/main.rs`）与 `src/ui/main.slint` | 创建 `MainWindow`、用 `as_weak` 注册回调、经 `status` 属性回报结果 | 每个功能都另起一个 `Window` 或自己建一套回调接线 |
 | 库入口 | lib | `src/lib.rs` | 暴露领域模块供二进制与集成测试使用，`main.rs` 只做入口与接线 | 把业务逻辑写进 `main.rs` 导致测试无法引用 |
-| 应用编排 | app | `src/app/`（`capture_flow.rs` / `annotate_flow.rs` / `scroll_flow.rs` / `pin_flow.rs`） | 抓屏、标注、贴图与长截图会话编排：epoch 编号 + 结果绑定，纯逻辑可单测 | 在 UI 回调里直接抓屏或改标注模型；跳过 epoch 让过期结果覆盖最新状态 |
+| 应用编排 | app | `src/app/`（`capture_flow.rs` / `annotate_flow.rs` / `capture_workspace.rs` / `scroll_flow.rs` / `pin_flow.rs`） | 抓屏、标注、贴图与长截图会话编排：epoch 编号 + 结果绑定，纯逻辑可单测；`RegionDraft` 以一份冻结帧和快照栈统一选区与标注历史（ADR-0012） | 在 UI 回调里直接抓屏或改标注模型；跳过 epoch 让过期结果覆盖最新状态；为草稿另建第二个撤销栈 |
 | 贴图窗口 | pin | `src/pin/`（`PinView` 缩放与初始定位几何）与 `src/app/pin_flow.rs`（`PinManager` 多贴图状态） | 纯逻辑保存每张贴图的共享来源帧、缩放倍率与屏幕内错位位置、按 id 独立操作；初始位置跟随来源帧屏幕原点，区域贴图贴近原选区，UI 只按 id 维护无边框置顶窗口 | 在 Slint 里维护缩放状态或在 UI 回调里复制多份贴图帧 |
-| 标注 | annotate | `src/annotate/`（`Annotation`/`AnnotationModel` + `render` + `tools` + `geometry` + `text`） | 独立数据模型、撤销/重做在模型层、预览与导出共用 `render()`、画布坐标换算纯函数 | 在 Slint 里维护标注模型或自行绘制导出图；把逻辑/物理换算写进回调 |
+| 标注 | annotate | `src/annotate/`（`Annotation`/`AnnotationModel` + `render`/`render_in_region` + `tools` + `geometry` + `text`） | 独立数据模型、场景层记录历史、预览与导出共用渲染器、画布坐标换算纯函数；区域合成锚定完整冻结帧再裁剪（ADR-0012） | 在 Slint 里维护标注模型或自行绘制导出图；先裁底图再重算马赛克和模糊；把逻辑/物理换算写进回调 |
+| 冻结帧取色 | picker | `src/picker/mod.rs`（`sample_pixel` / `magnify` / `format_*` / `place_magnifier`） | 只读原始 RGBA、最近邻复制、纯函数格式与避让；设备像素格按缩放取整后 1:1 显示 | 对合成预览取样、让 Slint 插值颜色、在鼠标移动时调用标注渲染 |
 | 平台能力 | platform | `src/platform/`（`PlatformEvent` + Windows 实现 + 非 Windows stub + `tray.rs` 原生托盘 + `ScrollInput` + `hotkey.rs` 规格归一化 + `autostart.rs` / `folder.rs`） | 平台分支收在 `#[cfg]` 子模块、事件回调不依赖 Slint、纯映射与快捷键规格放跨平台函数、托盘窗口与菜单封装在 `tray.rs`、注册表与对话框经 `windows-sys` | 在 `main.rs` 直接调平台 crate；把平台分支散落到领域模块；在业务代码里拼快捷键字符串或直接写注册表；再引入吞掉注册失败的托盘封装 |
 | 用户设置 | settings | `src/settings/mod.rs`（`Settings` + JSON 读写与回退 + 路径解析） | 字段带默认值的 JSON 配置、缺字段补默认、损坏回退默认并带提示文案、先写临时文件再替换、路径解析纯函数注入环境变量 | 在 UI 回调里直接读写配置文件或把默认值散落多处 |
 | 长截图拼接 | stitch | `src/stitch/`（`Stitcher` + `find_scroll_offset` + `stitch_frames`） | 行哈希找相邻帧重叠、只追底行去重、错误类型化、纯函数可测 | 在 UI 线程做全帧比较或拼接；把重叠判定写进回调 |
 | 抓屏后端接入 | capture | `src/capture/`（`CaptureBackend` trait + `Frame` + `XcapBackend` + `window.rs` 窗口命中/裁剪） | trait 定义后端接缝、平台实现收在 `#[cfg]` 子模块、`Frame` 统一 RGBA8 物理像素、窗口边界与命中用纯函数 | 在业务代码里直接调 `xcap`；把平台分支散落到领域模块 |
-| 选区与坐标换算 | region | `src/region/geometry.rs`（`Selection` / `Region` / `logical_to_physical`） | 纯函数做反向拖动归一化、DPI 换算与反向换算、越界裁剪、零面积拒绝；UI 只传逻辑像素 | 在 Slint 或回调里临时算逻辑/物理换算；把拖选归一化散落到 main.rs |
+| 选区与坐标换算 | region | `src/region/geometry.rs`（`Selection` / `Region` / `ResizeHandle` / `resize_region` / `logical_to_pixel_index`） | 纯函数做反向拖动归一化、八向物理调整与最小尺寸、越界裁剪、零面积拒绝、像素命中；UI 只传逻辑指针 | 在 Slint 或回调里临时算逻辑/物理换算；用浮点逻辑宽高限制最小物理像素；把拖选归一化散落到 main.rs |
 | 导出 | export | `src/export/`（`ExportTarget` trait + `PngTarget`/`ClipboardTarget` + `naming`） | 目标实现 trait、编码与剪贴板写入在工作线程、命名路径放纯函数 | 在 UI 线程编码 PNG；把保存路径写死在 main.rs |
 
 维护约定：

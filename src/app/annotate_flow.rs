@@ -89,6 +89,16 @@ impl AnnotationSession {
         true
     }
 
+    /// 由外层场景记录历史时使用的无栈拖动新增。
+    pub(crate) fn add_drag_untracked(&mut self, start: Point, end: Point) -> bool {
+        let Some(annotation) = self.tool.build_from_drag_with_style(start, end, self.style) else {
+            return false;
+        };
+        self.model.add_untracked(annotation);
+        self.selected = None;
+        true
+    }
+
     /// 在当前文字锚点处添加文字标注；无锚点或空白内容返回 `false`。
     pub fn add_text(&mut self, content: &str) -> bool {
         let Some(anchor) = self.text_anchor else {
@@ -98,6 +108,19 @@ impl AnnotationSession {
             return false;
         };
         self.model.add(annotation);
+        self.selected = None;
+        self.text_anchor = None;
+        true
+    }
+
+    pub(crate) fn add_text_untracked(&mut self, content: &str) -> bool {
+        let Some(anchor) = self.text_anchor else {
+            return false;
+        };
+        let Some(annotation) = Annotation::text_at_with_style(anchor, content, self.style) else {
+            return false;
+        };
+        self.model.add_untracked(annotation);
         self.selected = None;
         self.text_anchor = None;
         true
@@ -118,6 +141,24 @@ impl AnnotationSession {
             .saturating_add(1);
         self.model
             .add(Annotation::number_at_with_style(point, number, self.style));
+        self.selected = None;
+        true
+    }
+
+    pub(crate) fn add_number_untracked(&mut self, point: Point) -> bool {
+        let number = self
+            .model
+            .annotations()
+            .iter()
+            .filter_map(|annotation| match annotation {
+                Annotation::Number { number, .. } => Some(*number),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        self.model
+            .add_untracked(Annotation::number_at_with_style(point, number, self.style));
         self.selected = None;
         true
     }
@@ -152,6 +193,22 @@ impl AnnotationSession {
             return false;
         };
         self.model.remove_at(index)
+    }
+
+    pub(crate) fn delete_selected_untracked(&mut self) -> bool {
+        let Some(index) = self.selected.take() else {
+            return false;
+        };
+        self.model.remove_at_untracked(index)
+    }
+
+    /// 以冻结帧新裁剪出的底图和快照标注替换文档；工具与默认样式保留，仅作用于新标注。
+    pub(crate) fn restore_document(&mut self, base: Frame, annotations: Vec<Annotation>) {
+        self.base = base;
+        self.model = AnnotationModel::new();
+        self.model.replace_annotations(annotations);
+        self.selected = None;
+        self.text_anchor = None;
     }
 
     /// 撤销一步。
