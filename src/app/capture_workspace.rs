@@ -242,6 +242,20 @@ impl RegionDraft {
         }
     }
 
+    /// 提交一次自由画笔轨迹；成功才记一步历史，轻点或无效轨迹不写历史。
+    pub fn add_freehand(&mut self, points: &[Point]) -> bool {
+        if self.resize.is_some() {
+            return false;
+        }
+        let before = self.snapshot();
+        if self.session.add_freehand_untracked(points) {
+            self.record(before);
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn add_number(&mut self, point: Point) -> bool {
         if self.resize.is_some() {
             return false;
@@ -472,9 +486,9 @@ pub fn preview_logical_selection(preview: &Frame, region: Region) -> Selection {
 }
 
 /// 悬浮工具栏宽版尺寸：全部工具与输出按钮文字完整显示。
-pub const TOOLBAR_WIDE_SIZE: (f32, f32) = (880.0, 90.0);
+pub const TOOLBAR_WIDE_SIZE: (f32, f32) = (900.0, 90.0);
 /// 悬浮工具栏紧凑版尺寸：窄视口下复制、保存、贴图只显示图标，工具不折叠。
-pub const TOOLBAR_COMPACT_SIZE: (f32, f32) = (760.0, 90.0);
+pub const TOOLBAR_COMPACT_SIZE: (f32, f32) = (780.0, 90.0);
 /// 宽版工具栏加两侧各 8px 可见边距所需的最小逻辑视口宽度。
 pub const TOOLBAR_WIDE_MIN_VIEWPORT_WIDTH: f32 = TOOLBAR_WIDE_SIZE.0 + 16.0;
 

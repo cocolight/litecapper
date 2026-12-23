@@ -1,5 +1,11 @@
 import { AboutSlint, Button, CheckBox, LineEdit, TextEdit } from "std-widgets.slint";
 
+// 自由画笔实时预览的单个屏幕逻辑坐标采样点。
+export struct FreehandPoint {
+    x: float,
+    y: float,
+}
+
 component LauncherButton inherits Rectangle {
     in property <string> label;
     in property <string> caption: "";
@@ -566,6 +572,27 @@ component GlyphIcon inherits Rectangle {
         LineTo { x: 20; y: 4; }
     }
 
+    Path {
+        visible: root.kind == "freehand";
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fit: ImageFit.fill;
+        stroke: root.tint;
+        stroke-width: 2.2px;
+        MoveTo { x: 4; y: 16; }
+        LineTo { x: 7; y: 10; }
+        LineTo { x: 10; y: 15; }
+        LineTo { x: 13; y: 8; }
+        LineTo { x: 16; y: 14; }
+        LineTo { x: 20; y: 9; }
+    }
+
     Text {
         visible: root.kind == "text";
         text: "T";
@@ -1087,6 +1114,13 @@ component AnnotationToolbar inherits Rectangle {
                     active: root.active-tool == 1;
                     clicked => { root.tool-changed(1); }
                 }
+                IconToolButton {
+                    glyph: "freehand";
+                    tooltip: "画笔 (F)";
+                    enabled: !root.text-editing;
+                    active: root.active-tool == 10;
+                    clicked => { root.tool-changed(10); }
+                }
                 ToolDivider { }
                 IconToolButton {
                     glyph: "text";
@@ -1299,6 +1333,9 @@ export component RegionOverlay inherits Window {
     callback annotation-color-changed(int);
     callback annotation-size-changed(int);
     callback annotation-drag-finished(length, length, length, length, length, length);
+    callback annotation-freehand-started(length, length, length, length);
+    callback annotation-freehand-moved(length, length, length, length);
+    callback annotation-freehand-finished(length, length, length, length);
     callback annotation-text-anchor-chosen(length, length, length, length);
     callback annotation-text-submitted(string);
     callback annotation-text-cancelled();
@@ -1368,6 +1405,8 @@ export component RegionOverlay inherits Window {
     in-out property <length> drag-start-y: 0px;
     in-out property <length> drag-end-x: 0px;
     in-out property <length> drag-end-y: 0px;
+    // 当前这次自由画笔的实时屏幕逻辑采样；松开后由 Rust 转为物理轨迹并采样简化。
+    property <[FreehandPoint]> freehand-points: [];
     in-out property <length> toolbar-x: 0px;
     in-out property <length> toolbar-y: 0px;
     in-out property <length> toolbar-width: 880px;
@@ -1586,6 +1625,7 @@ export component RegionOverlay inherits Window {
                     if (key == "r" || key == "R") { root.annotation-tool-changed(0); return accept; }
                     if (key == "e" || key == "E") { root.annotation-tool-changed(8); return accept; }
                     if (key == "l" || key == "L") { root.annotation-tool-changed(9); return accept; }
+                    if (key == "f" || key == "F") { root.annotation-tool-changed(10); return accept; }
                     if (key == "a" || key == "A") { root.annotation-tool-changed(1); return accept; }
                     if (key == "t" || key == "T") { root.annotation-tool-changed(2); return accept; }
                     if (key == "m" || key == "M") { root.annotation-tool-changed(3); return accept; }
@@ -1836,6 +1876,23 @@ export component RegionOverlay inherits Window {
             MoveTo { x: root.drag-start-x / 1px; y: root.drag-start-y / 1px; }
             LineTo { x: root.drag-end-x / 1px; y: root.drag-end-y / 1px; }
         }
+        // 自由画笔实时轨迹：数组首项是按下点，每个后续采样对应一段到前一点的线段。
+        for point[index] in root.freehand-points : Path {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            viewbox-x: 0;
+            viewbox-y: 0;
+            viewbox-width: parent.width / 1px;
+            viewbox-height: parent.height / 1px;
+            fit: ImageFit.fill;
+            visible: (root.dragging || root.preview-pending) && root.active-tool == 10;
+            stroke: root.annotation-color;
+            stroke-width: root.preview-stroke-width();
+            MoveTo { x: index > 0 ? root.freehand-points[index - 1].x : point.x; y: index > 0 ? root.freehand-points[index - 1].y : point.y; }
+            LineTo { x: point.x; y: point.y; }
+        }
         text-editor := LineEdit {
             x: root.text-editor-x();
             y: root.text-editor-y();
@@ -1888,6 +1945,11 @@ export component RegionOverlay inherits Window {
                         root.drag-start-y = self.mouse-y;
                         root.drag-end-x = self.mouse-x;
                         root.drag-end-y = self.mouse-y;
+                        if (root.active-tool == 10) {
+                            root.freehand-points = [];
+                            root.freehand-points.push({ x: self.mouse-x / 1px, y: self.mouse-y / 1px });
+                            root.annotation-freehand-started(self.mouse-x, self.mouse-y, self.width, self.height);
+                        }
                     }
                 } else if (event.kind == PointerEventKind.move && root.moving-region) {
                     root.region-move-dragged(root.sel-x + self.mouse-x, root.sel-y + self.mouse-y);
@@ -1897,20 +1959,29 @@ export component RegionOverlay inherits Window {
                 } else if (event.kind == PointerEventKind.move && root.dragging) {
                     root.drag-end-x = self.mouse-x;
                     root.drag-end-y = self.mouse-y;
+                    if (root.active-tool == 10) {
+                        root.freehand-points.push({ x: self.mouse-x / 1px, y: self.mouse-y / 1px });
+                        root.annotation-freehand-moved(self.mouse-x, self.mouse-y, self.width, self.height);
+                    }
                 } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.dragging) {
                     root.dragging = false;
                     root.picker-drawing(false);
                     root.preview-pending = true;
                     root.drag-end-x = self.mouse-x;
                     root.drag-end-y = self.mouse-y;
-                    root.annotation-drag-finished(
-                        root.drag-start-x,
-                        root.drag-start-y,
-                        self.mouse-x,
-                        self.mouse-y,
-                        self.width,
-                        self.height,
-                    );
+                    if (root.active-tool == 10) {
+                        root.freehand-points.push({ x: self.mouse-x / 1px, y: self.mouse-y / 1px });
+                        root.annotation-freehand-finished(self.mouse-x, self.mouse-y, self.width, self.height);
+                    } else {
+                        root.annotation-drag-finished(
+                            root.drag-start-x,
+                            root.drag-start-y,
+                            self.mouse-x,
+                            self.mouse-y,
+                            self.width,
+                            self.height,
+                        );
+                    }
                 }
             }
         }
@@ -2173,11 +2244,16 @@ export component AnnotationEditor inherits Window {
     in-out property <length> drag-start-y: 0px;
     in-out property <length> drag-end-x: 0px;
     in-out property <length> drag-end-y: 0px;
+    // 当前这次自由画笔的实时屏幕逻辑采样；松开后由 Rust 转为物理轨迹并采样简化。
+    property <[FreehandPoint]> freehand-points: [];
 
     callback tool-changed(int);
     callback color-changed(int);
     callback size-changed(int);
     callback drag-finished(length, length, length, length, length, length);
+    callback freehand-started(length, length, length, length);
+    callback freehand-moved(length, length, length, length);
+    callback freehand-finished(length, length, length, length);
     callback text-anchor-chosen(length, length, length, length);
     callback text-submitted(string);
     callback text-cancelled();
@@ -2408,6 +2484,7 @@ export component AnnotationEditor inherits Window {
                 if (key == "r" || key == "R") { root.tool-changed(0); return accept; }
                 if (key == "e" || key == "E") { root.tool-changed(8); return accept; }
                 if (key == "l" || key == "L") { root.tool-changed(9); return accept; }
+                if (key == "f" || key == "F") { root.tool-changed(10); return accept; }
                 if (key == "a" || key == "A") { root.tool-changed(1); return accept; }
                 if (key == "t" || key == "T") { root.tool-changed(2); return accept; }
                 if (key == "m" || key == "M") { root.tool-changed(3); return accept; }
@@ -2544,6 +2621,24 @@ export component AnnotationEditor inherits Window {
                 LineTo { x: root.drag-end-x / 1px; y: root.drag-end-y / 1px; }
             }
 
+            // 自由画笔实时轨迹：数组首项是按下点，每个后续采样对应一段到前一点的线段。
+            for point[index] in root.freehand-points : Path {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: parent.width / 1px;
+                viewbox-height: parent.height / 1px;
+                fit: ImageFit.fill;
+                visible: (root.dragging || root.preview-pending) && root.active-tool == 10;
+                stroke: root.annotation-color;
+                stroke-width: root.preview-stroke-width();
+                MoveTo { x: index > 0 ? root.freehand-points[index - 1].x : point.x; y: index > 0 ? root.freehand-points[index - 1].y : point.y; }
+                LineTo { x: point.x; y: point.y; }
+            }
+
             // 选中高亮：仅在预览层显示，不进入导出图。
             Rectangle {
                 x: root.view-offset-x() + root.selection-x * root.image-to-view-scale() * 1px;
@@ -2602,23 +2697,37 @@ export component AnnotationEditor inherits Window {
                             root.drag-start-y = self.mouse-y;
                             root.drag-end-x = self.mouse-x;
                             root.drag-end-y = self.mouse-y;
+                            if (root.active-tool == 10) {
+                                root.freehand-points = [];
+                            root.freehand-points.push({ x: self.mouse-x / 1px, y: self.mouse-y / 1px });
+                                root.freehand-started(self.mouse-x, self.mouse-y, self.width, self.height);
+                            }
                         }
                     } else if (event.kind == PointerEventKind.move && root.dragging) {
                         root.drag-end-x = self.mouse-x;
                         root.drag-end-y = self.mouse-y;
+                        if (root.active-tool == 10) {
+                            root.freehand-points.push({ x: self.mouse-x / 1px, y: self.mouse-y / 1px });
+                            root.freehand-moved(self.mouse-x, self.mouse-y, self.width, self.height);
+                        }
                     } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.dragging) {
                         root.dragging = false;
                         root.preview-pending = true;
                         root.drag-end-x = self.mouse-x;
                         root.drag-end-y = self.mouse-y;
-                        root.drag-finished(
-                            root.drag-start-x,
-                            root.drag-start-y,
-                            self.mouse-x,
-                            self.mouse-y,
-                            self.width,
-                            self.height,
-                        );
+                        if (root.active-tool == 10) {
+                            root.freehand-points.push({ x: self.mouse-x / 1px, y: self.mouse-y / 1px });
+                            root.freehand-finished(self.mouse-x, self.mouse-y, self.width, self.height);
+                        } else {
+                            root.drag-finished(
+                                root.drag-start-x,
+                                root.drag-start-y,
+                                self.mouse-x,
+                                self.mouse-y,
+                                self.width,
+                                self.height,
+                            );
+                        }
                     }
                 }
             }

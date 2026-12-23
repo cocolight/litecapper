@@ -2,6 +2,7 @@
 // 不依赖 Slint 类型，预览与导出共用 render()。
 
 pub mod effects;
+pub mod freehand;
 pub mod geometry;
 pub mod model;
 pub mod render;

@@ -99,6 +99,34 @@ impl AnnotationSession {
         true
     }
 
+    /// 用当前自由画笔样式提交一次按下到松开的轨迹；轻点或无效轨迹返回 `false`，成功只记一步。
+    pub fn add_freehand(&mut self, points: &[Point]) -> bool {
+        if self.tool != ToolKind::Freehand {
+            return false;
+        }
+        let Some(annotation) = Annotation::freehand_from_points_with_style(points, self.style)
+        else {
+            return false;
+        };
+        self.model.add(annotation);
+        self.selected = None;
+        true
+    }
+
+    /// 由外层场景记录历史时使用的无栈自由画笔新增。
+    pub(crate) fn add_freehand_untracked(&mut self, points: &[Point]) -> bool {
+        if self.tool != ToolKind::Freehand {
+            return false;
+        }
+        let Some(annotation) = Annotation::freehand_from_points_with_style(points, self.style)
+        else {
+            return false;
+        };
+        self.model.add_untracked(annotation);
+        self.selected = None;
+        true
+    }
+
     /// 在当前文字锚点处添加文字标注；无锚点或空白内容返回 `false`。
     pub fn add_text(&mut self, content: &str) -> bool {
         let Some(anchor) = self.text_anchor else {

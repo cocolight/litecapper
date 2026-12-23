@@ -12,6 +12,8 @@ pub enum ToolKind {
     Ellipse,
     /// 直线段。
     Line,
+    /// 自由画笔连续笔画。
+    Freehand,
     /// 箭头。
     Arrow,
     /// 文字。
@@ -33,6 +35,7 @@ impl ToolKind {
             ToolKind::Rect => "rect",
             ToolKind::Ellipse => "ellipse",
             ToolKind::Line => "line",
+            ToolKind::Freehand => "freehand",
             ToolKind::Arrow => "arrow",
             ToolKind::Text => "text",
             ToolKind::Mosaic => "mosaic",
@@ -48,6 +51,7 @@ impl ToolKind {
             ToolKind::Rect => "矩形",
             ToolKind::Ellipse => "椭圆",
             ToolKind::Line => "直线",
+            ToolKind::Freehand => "画笔",
             ToolKind::Arrow => "箭头",
             ToolKind::Text => "文字",
             ToolKind::Mosaic => "马赛克",
@@ -58,7 +62,7 @@ impl ToolKind {
     }
 
     /// 界面工具索引（0 矩形、1 箭头、2 文字、3 马赛克、4 模糊、5 序号、6 选择、
-    /// 8 椭圆、9 直线；7 是悬浮工作台专用的移动选区）转工具。
+    /// 8 椭圆、9 直线、10 自由画笔；7 是悬浮工作台专用的移动选区）转工具。
     pub fn from_index(index: i32) -> Option<Self> {
         match index {
             0 => Some(ToolKind::Rect),
@@ -70,6 +74,7 @@ impl ToolKind {
             6 => Some(ToolKind::Select),
             8 => Some(ToolKind::Ellipse),
             9 => Some(ToolKind::Line),
+            10 => Some(ToolKind::Freehand),
             _ => None,
         }
     }
@@ -93,7 +98,7 @@ impl ToolKind {
             ToolKind::Arrow => Annotation::arrow_from_drag_with_style(start, end, style),
             ToolKind::Mosaic => Annotation::mosaic_from_drag_with_style(start, end, style),
             ToolKind::Blur => Annotation::blur_from_drag_with_style(start, end, style),
-            ToolKind::Text | ToolKind::Number | ToolKind::Select => None,
+            ToolKind::Text | ToolKind::Number | ToolKind::Select | ToolKind::Freehand => None,
         }
     }
 
@@ -104,6 +109,7 @@ impl ToolKind {
             (ToolKind::Rect, Annotation::Rect { .. })
                 | (ToolKind::Ellipse, Annotation::Ellipse { .. })
                 | (ToolKind::Line, Annotation::Line { .. })
+                | (ToolKind::Freehand, Annotation::Freehand { .. })
                 | (ToolKind::Arrow, Annotation::Arrow { .. })
                 | (ToolKind::Text, Annotation::Text { .. })
                 | (ToolKind::Mosaic, Annotation::Mosaic { .. })
@@ -115,11 +121,12 @@ impl ToolKind {
 }
 
 /// 注册表：当前支持的全部工具。
-pub fn all_tools() -> [ToolKind; 9] {
+pub fn all_tools() -> [ToolKind; 10] {
     [
         ToolKind::Rect,
         ToolKind::Ellipse,
         ToolKind::Line,
+        ToolKind::Freehand,
         ToolKind::Arrow,
         ToolKind::Text,
         ToolKind::Mosaic,
@@ -174,6 +181,19 @@ fn hit_test_annotation(annotation: &Annotation, point: Point) -> bool {
             stroke_width,
             ..
         } => distance_to_segment(point, *from, *to) <= stroke_width.max(4.0),
+        Annotation::Freehand {
+            points,
+            stroke_width,
+            ..
+        } => {
+            let tolerance = stroke_width.max(4.0);
+            points
+                .windows(2)
+                .any(|pair| distance_to_segment(point, pair[0], pair[1]) <= tolerance)
+                || points
+                    .first()
+                    .is_some_and(|first| distance_to_segment(point, *first, *first) <= tolerance)
+        }
         Annotation::Arrow {
             from,
             to,

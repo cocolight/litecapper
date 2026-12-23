@@ -104,6 +104,9 @@ fn main() {
     let annotation_session: Arc<Mutex<Option<AnnotationSession>>> = Arc::new(Mutex::new(None));
     let annotation_epoch = Arc::new(capture_flow::Epoch::default());
     let editor_export_epoch = Arc::new(capture_flow::Epoch::default());
+    // 独立标注窗口当前这一次按下到松开的自由画笔原始轨迹（底图物理像素）。
+    let editor_freehand_points: Rc<RefCell<Vec<annotate::Point>>> =
+        Rc::new(RefCell::new(Vec::new()));
 
     // ---- 全屏截图也进入统一悬浮工作台（ROADMAP #18）----
     {
@@ -341,6 +344,118 @@ fn main() {
                 if !session.add_drag(start, end) {
                     editor.set_preview_pending(false);
                     editor.set_status("拖动范围太小，未添加标注".into());
+                    return;
+                }
+                editor.set_can_undo(session.can_undo());
+                editor.set_can_redo(session.can_redo());
+                true
+            };
+            if added {
+                clear_editor_selection(&editor);
+                editor.set_status("已添加标注".into());
+                request_preview(weak_editor.clone(), session_ui.clone(), epoch_ui.clone());
+            }
+        });
+    }
+
+    // ---- 自由画笔（ROADMAP #22）：按下到松开累积一条轨迹，只提交一次标注与一步历史 ----
+    {
+        let weak_editor = editor.as_weak();
+        let raw_points = Rc::clone(&editor_freehand_points);
+        let session_ui = Arc::clone(&annotation_session);
+        editor.on_freehand_started(move |x, y, view_w, view_h| {
+            let mut buffer = raw_points.borrow_mut();
+            buffer.clear();
+            let Some(editor) = weak_editor.upgrade() else {
+                return;
+            };
+            let scale = editor.window().scale_factor();
+            let Ok(guard) = session_ui.lock() else {
+                return;
+            };
+            let Some(session) = guard.as_ref() else {
+                return;
+            };
+            if let Some(point) =
+                annotate::view_to_image((x, y), (view_w, view_h), scale, session.base_size())
+            {
+                buffer.push(point);
+            }
+        });
+    }
+    {
+        let weak_editor = editor.as_weak();
+        let raw_points = Rc::clone(&editor_freehand_points);
+        let session_ui = Arc::clone(&annotation_session);
+        editor.on_freehand_moved(move |x, y, view_w, view_h| {
+            let mut buffer = raw_points.borrow_mut();
+            if buffer.is_empty() {
+                return;
+            }
+            let Some(editor) = weak_editor.upgrade() else {
+                buffer.clear();
+                return;
+            };
+            let scale = editor.window().scale_factor();
+            let Ok(guard) = session_ui.lock() else {
+                buffer.clear();
+                return;
+            };
+            let Some(session) = guard.as_ref() else {
+                buffer.clear();
+                return;
+            };
+            if let Some(point) = annotate::view_to_image_clamped(
+                (x, y),
+                (view_w, view_h),
+                scale,
+                session.base_size(),
+            ) {
+                buffer.push(point);
+            }
+        });
+    }
+    {
+        let weak_editor = editor.as_weak();
+        let raw_points = Rc::clone(&editor_freehand_points);
+        let session_ui = Arc::clone(&annotation_session);
+        let epoch_ui = Arc::clone(&annotation_epoch);
+        editor.on_freehand_finished(move |x, y, view_w, view_h| {
+            let Some(editor) = weak_editor.upgrade() else {
+                raw_points.borrow_mut().clear();
+                return;
+            };
+            let scale = editor.window().scale_factor();
+            let view_size = (view_w, view_h);
+            let added = {
+                let Ok(mut guard) = session_ui.lock() else {
+                    raw_points.borrow_mut().clear();
+                    editor.set_preview_pending(false);
+                    return;
+                };
+                let Some(session) = guard.as_mut() else {
+                    raw_points.borrow_mut().clear();
+                    editor.set_preview_pending(false);
+                    return;
+                };
+                let image_size = session.base_size();
+                let mut buffer = raw_points.borrow_mut();
+                if buffer.is_empty() {
+                    drop(buffer);
+                    editor.set_preview_pending(false);
+                    editor.set_status("请在截图范围内开始拖动".into());
+                    return;
+                }
+                if let Some(point) =
+                    annotate::view_to_image_clamped((x, y), view_size, scale, image_size)
+                {
+                    buffer.push(point);
+                }
+                let points = std::mem::take(&mut *buffer);
+                drop(buffer);
+                if !session.add_freehand(&points) {
+                    editor.set_preview_pending(false);
+                    editor.set_status("笔画太短，未添加标注".into());
                     return;
                 }
                 editor.set_can_undo(session.can_undo());
@@ -2600,6 +2715,9 @@ fn bind_region_editor(
     allow_picker: bool,
 ) {
     let picker_state = Arc::new(Mutex::new(PickerUiState::default()));
+    // 悬浮工作台当前这一次按下到松开的自由画笔原始轨迹（底图物理像素）。
+    let overlay_freehand_points: Rc<RefCell<Vec<annotate::Point>>> =
+        Rc::new(RefCell::new(Vec::new()));
     // 抓取状态只属于当前遮罩会话；按下、移动、松手都从同一抓取偏移换算，不进入草稿历史。
     let toolbar_drag: Rc<Cell<Option<ToolbarDrag>>> = Rc::new(Cell::new(None));
     {
@@ -3188,6 +3306,128 @@ fn bind_region_editor(
                 if !draft.add_drag(start, end) {
                     overlay.set_preview_pending(false);
                     overlay.set_draft_status("拖动范围太小，未添加标注".into());
+                    return;
+                }
+                overlay.set_can_undo(draft.can_undo());
+                overlay.set_can_redo(draft.can_redo());
+                true
+            };
+            if added {
+                clear_draft_selection(&overlay);
+                overlay.set_draft_status("已添加标注".into());
+                request_draft_preview(
+                    weak_overlay.clone(),
+                    Arc::clone(&draft_ui),
+                    Arc::clone(&epoch),
+                );
+            }
+        });
+    }
+    // ---- 自由画笔（ROADMAP #22）：悬浮工作台同样累积轨迹，松开一次提交并记一步历史 ----
+    {
+        let weak_overlay = overlay.as_weak();
+        let raw_points = Rc::clone(&overlay_freehand_points);
+        let draft_ui = Arc::clone(&draft);
+        overlay.on_annotation_freehand_started(move |x, y, view_w, view_h| {
+            let mut buffer = raw_points.borrow_mut();
+            buffer.clear();
+            let Some(overlay) = weak_overlay.upgrade() else {
+                return;
+            };
+            let scale = overlay.window().scale_factor();
+            let Ok(guard) = draft_ui.lock() else {
+                return;
+            };
+            let Some(draft) = guard.as_ref() else {
+                return;
+            };
+            if let Some(point) = annotate::view_to_image(
+                (x, y),
+                (view_w, view_h),
+                scale,
+                draft.session().base_size(),
+            ) {
+                buffer.push(point);
+            }
+        });
+    }
+    {
+        let weak_overlay = overlay.as_weak();
+        let raw_points = Rc::clone(&overlay_freehand_points);
+        let draft_ui = Arc::clone(&draft);
+        overlay.on_annotation_freehand_moved(move |x, y, view_w, view_h| {
+            let mut buffer = raw_points.borrow_mut();
+            if buffer.is_empty() {
+                return;
+            }
+            let Some(overlay) = weak_overlay.upgrade() else {
+                buffer.clear();
+                return;
+            };
+            let scale = overlay.window().scale_factor();
+            let Ok(guard) = draft_ui.lock() else {
+                buffer.clear();
+                return;
+            };
+            let Some(draft) = guard.as_ref() else {
+                buffer.clear();
+                return;
+            };
+            if let Some(point) = annotate::view_to_image_clamped(
+                (x, y),
+                (view_w, view_h),
+                scale,
+                draft.session().base_size(),
+            ) {
+                buffer.push(point);
+            }
+        });
+    }
+    {
+        let weak_overlay = overlay.as_weak();
+        let raw_points = Rc::clone(&overlay_freehand_points);
+        let draft_ui = Arc::clone(&draft);
+        let epoch = Arc::clone(&preview_epoch);
+        overlay.on_annotation_freehand_finished(move |x, y, view_w, view_h| {
+            let Some(overlay) = weak_overlay.upgrade() else {
+                raw_points.borrow_mut().clear();
+                return;
+            };
+            let scale = overlay.window().scale_factor();
+            let view_size = (view_w, view_h);
+            let added = {
+                let Ok(mut guard) = draft_ui.lock() else {
+                    raw_points.borrow_mut().clear();
+                    overlay.set_preview_pending(false);
+                    return;
+                };
+                let Some(draft) = guard.as_mut() else {
+                    raw_points.borrow_mut().clear();
+                    overlay.set_preview_pending(false);
+                    return;
+                };
+                let image_size = draft.session().base_size();
+                let mut buffer = raw_points.borrow_mut();
+                if buffer.is_empty() {
+                    drop(buffer);
+                    overlay.set_preview_pending(false);
+                    overlay.set_draft_status("请在截图范围内开始拖动".into());
+                    return;
+                }
+                if let Some(point) =
+                    annotate::view_to_image_clamped((x, y), view_size, scale, image_size)
+                {
+                    buffer.push(point);
+                }
+                let points = std::mem::take(&mut *buffer);
+                drop(buffer);
+                if draft.is_adjusting_geometry() {
+                    overlay.set_preview_pending(false);
+                    return;
+                }
+                if !draft.add_freehand(&points) {
+                    overlay.set_preview_pending(false);
+                    overlay.set_draft_status("笔画太短，未添加标注".into());
                     return;
                 }
                 overlay.set_can_undo(draft.can_undo());
