@@ -2,7 +2,8 @@
 // 预览与导出共用 render()；空标注列表直接返回底图克隆，保证撤销后逐像素恢复。
 
 use tiny_skia::{
-    Color as SkColor, FillRule, IntSize, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform,
+    Color as SkColor, FillRule, IntSize, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Rect,
+    Stroke, Transform,
 };
 
 use crate::annotate::AnnotateError;
@@ -46,6 +47,11 @@ pub fn render(base: &Frame, annotations: &[Annotation]) -> Result<Frame, Annotat
                 color,
                 stroke_width,
             } => draw_line(&mut pixmap, *from, *to, *color, *stroke_width),
+            Annotation::Freehand {
+                points,
+                color,
+                stroke_width,
+            } => draw_freehand(&mut pixmap, points, *color, *stroke_width),
             Annotation::Arrow {
                 from,
                 to,
@@ -324,6 +330,37 @@ fn number_text_color(fill: Color) -> Color {
         | Color { r: 52, g: 199, .. } => Color::rgb(17, 24, 39),
         _ => Color::rgb(255, 255, 255),
     }
+}
+
+/// 自由画笔：沿简化后的轨迹连续描边，圆头圆角避免转折处出现尖刺与缺口。
+fn draw_freehand(pixmap: &mut Pixmap, points: &[Point], color: Color, stroke_width: f32) {
+    let Some((first, rest)) = points.split_first() else {
+        return;
+    };
+    if rest.is_empty() || !stroke_width.is_finite() || stroke_width <= 0.0 {
+        return;
+    }
+    let mut stroke = PathBuilder::new();
+    stroke.move_to(first.x, first.y);
+    for point in rest {
+        stroke.line_to(point.x, point.y);
+    }
+    let Some(path) = stroke.finish() else {
+        return;
+    };
+    let style = Stroke {
+        width: stroke_width,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        ..Stroke::default()
+    };
+    pixmap.stroke_path(
+        &path,
+        &stroke_paint(color),
+        &style,
+        Transform::identity(),
+        None,
+    );
 }
 
 fn draw_arrow(pixmap: &mut Pixmap, from: Point, to: Point, color: Color, stroke_width: f32) {

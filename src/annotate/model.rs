@@ -172,6 +172,11 @@ pub enum Annotation {
         color: Color,
         stroke_width: f32,
     },
+    Freehand {
+        points: Vec<Point>,
+        color: Color,
+        stroke_width: f32,
+    },
     Arrow {
         from: Point,
         to: Point,
@@ -259,6 +264,21 @@ impl Annotation {
                     x: to.x + dx,
                     y: to.y + dy,
                 },
+                color: *color,
+                stroke_width: *stroke_width,
+            },
+            Self::Freehand {
+                points,
+                color,
+                stroke_width,
+            } => Self::Freehand {
+                points: points
+                    .iter()
+                    .map(|point| Point {
+                        x: point.x + dx,
+                        y: point.y + dy,
+                    })
+                    .collect(),
                 color: *color,
                 stroke_width: *stroke_width,
             },
@@ -428,6 +448,24 @@ impl Annotation {
         })
     }
 
+    /// 由原始指针轨迹构造自由画笔笔画；轻点或无效轨迹返回 `None`。
+    pub fn freehand_from_points(points: &[Point]) -> Option<Self> {
+        Self::freehand_from_points_with_style(points, AnnotationStyle::default())
+    }
+
+    /// 按指定样式构造自由画笔；轨迹经采样、平滑与折线简化，点数有上限。
+    pub fn freehand_from_points_with_style(
+        points: &[Point],
+        style: AnnotationStyle,
+    ) -> Option<Self> {
+        let points = crate::annotate::freehand::simplify_stroke(points)?;
+        Some(Annotation::Freehand {
+            points,
+            color: style.color,
+            stroke_width: style.size.stroke_width(),
+        })
+    }
+
     /// 在锚点处构造文字标注；空白内容返回 `None`。
     pub fn text_at(point: Point, content: &str) -> Option<Self> {
         Self::text_at_with_style(point, content, AnnotationStyle::default())
@@ -549,6 +587,30 @@ impl Annotation {
                     from.y.min(to.y) - pad,
                     (from.x - to.x).abs() + pad * 2.0,
                     (from.y - to.y).abs() + pad * 2.0,
+                )
+            }
+            Annotation::Freehand {
+                points,
+                stroke_width,
+                ..
+            } => {
+                let pad = stroke_width / 2.0 + 1.0;
+                let Some(first) = points.first() else {
+                    return (0.0, 0.0, 0.0, 0.0);
+                };
+                let (mut min_x, mut max_x, mut min_y, mut max_y) =
+                    (first.x, first.x, first.y, first.y);
+                for point in points {
+                    min_x = min_x.min(point.x);
+                    max_x = max_x.max(point.x);
+                    min_y = min_y.min(point.y);
+                    max_y = max_y.max(point.y);
+                }
+                (
+                    min_x - pad,
+                    min_y - pad,
+                    max_x - min_x + pad * 2.0,
+                    max_y - min_y + pad * 2.0,
                 )
             }
             Annotation::Arrow {

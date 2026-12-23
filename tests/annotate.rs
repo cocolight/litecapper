@@ -783,16 +783,26 @@ fn tool_registry_adds_ellipse_and_line_without_renumbering_existing_tools() {
     );
     assert_eq!(ToolKind::from_index(8), Some(ToolKind::Ellipse));
     assert_eq!(ToolKind::from_index(9), Some(ToolKind::Line));
-    assert_eq!(ToolKind::from_index(10), None);
+    assert_eq!(ToolKind::from_index(10), Some(ToolKind::Freehand));
+    assert_eq!(ToolKind::from_index(11), None);
 
     assert_eq!(ToolKind::Ellipse.id(), "ellipse");
     assert_eq!(ToolKind::Ellipse.name(), "椭圆");
     assert_eq!(ToolKind::Line.id(), "line");
     assert_eq!(ToolKind::Line.name(), "直线");
+    assert_eq!(ToolKind::Freehand.id(), "freehand");
+    assert_eq!(ToolKind::Freehand.name(), "画笔");
     let tools = annotate::tools::all_tools();
-    assert_eq!(tools.len(), 9);
+    assert_eq!(tools.len(), 10);
     assert!(tools.contains(&ToolKind::Ellipse));
     assert!(tools.contains(&ToolKind::Line));
+    assert!(tools.contains(&ToolKind::Freehand));
+    assert!(
+        ToolKind::Freehand
+            .build_from_drag(Point { x: 0.0, y: 0.0 }, Point { x: 20.0, y: 20.0 })
+            .is_none(),
+        "画笔轨迹必须由逐点采样构造，不走起止点拖动"
+    );
 }
 
 #[test]

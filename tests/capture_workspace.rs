@@ -915,9 +915,9 @@ fn toolbar_status_stays_visible_when_toolbar_dragged_to_top_or_bottom() {
 }
 #[test]
 fn toolbar_size_uses_full_labels_when_viewport_fits_and_compact_on_narrow_screens() {
-    assert_eq!(TOOLBAR_WIDE_SIZE, (880.0, 90.0));
-    assert_eq!(TOOLBAR_COMPACT_SIZE, (760.0, 90.0));
-    assert_eq!(TOOLBAR_WIDE_MIN_VIEWPORT_WIDTH, 896.0);
+    assert_eq!(TOOLBAR_WIDE_SIZE, (900.0, 90.0));
+    assert_eq!(TOOLBAR_COMPACT_SIZE, (780.0, 90.0));
+    assert_eq!(TOOLBAR_WIDE_MIN_VIEWPORT_WIDTH, 916.0);
     assert_eq!(
         toolbar_size_for_viewport((1920.0, 1080.0)),
         TOOLBAR_WIDE_SIZE
@@ -927,12 +927,12 @@ fn toolbar_size_uses_full_labels_when_viewport_fits_and_compact_on_narrow_screen
         TOOLBAR_WIDE_SIZE
     );
     assert_eq!(
-        toolbar_size_for_viewport((896.0, 600.0)),
+        toolbar_size_for_viewport((916.0, 600.0)),
         TOOLBAR_WIDE_SIZE,
-        "刚好放下 880 加两侧边距"
+        "刚好放下 900 加两侧边距"
     );
     assert_eq!(
-        toolbar_size_for_viewport((895.0, 600.0)),
+        toolbar_size_for_viewport((915.0, 600.0)),
         TOOLBAR_COMPACT_SIZE
     );
     assert_eq!(
@@ -985,8 +985,8 @@ fn wide_and_compact_toolbars_stay_inside_workspace_and_status_bar_stays_visible(
     for viewport in [
         (1440.0, 823.0),
         (1920.0, 1040.0),
-        (896.0, 500.0),
-        (895.0, 600.0),
+        (916.0, 500.0),
+        (915.0, 600.0),
         (800.0, 600.0),
     ] {
         let size = toolbar_size_for_viewport(viewport);
@@ -1022,7 +1022,12 @@ fn wide_and_compact_toolbars_stay_inside_workspace_and_status_bar_stays_visible(
 
 #[test]
 fn dragging_and_manual_placement_clamp_actual_wide_and_compact_sizes() {
-    for viewport in [(1440.0, 823.0), (800.0, 600.0), (895.0, 600.0)] {
+    for viewport in [
+        (1440.0, 823.0),
+        (800.0, 600.0),
+        (915.0, 600.0),
+        (916.0, 600.0),
+    ] {
         let size = toolbar_size_for_viewport(viewport);
         let drag = ToolbarDrag::begin((100.0, 100.0), (120.0, 110.0));
         for pointer in [(9999.0, 9999.0), (-9999.0, -9999.0)] {
