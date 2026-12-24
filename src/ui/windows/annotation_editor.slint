@@ -318,6 +318,9 @@ export component AnnotationEditor inherits Window {
                             root.drag-start-y = self.mouse-y;
                             root.drag-end-x = self.mouse-x;
                             root.drag-end-y = self.mouse-y;
+                            if (root.active-tool == 1 || root.active-tool == 11) {
+                                root.drag-updated(self.mouse-x, self.mouse-y, self.mouse-x, self.mouse-y, self.width, self.height);
+                            }
                             if (root.active-tool == 10) {
                                 root.freehand-started(self.mouse-x, self.mouse-y, self.width, self.height);
                             }
@@ -325,7 +328,7 @@ export component AnnotationEditor inherits Window {
                     } else if (event.kind == PointerEventKind.move && root.dragging) {
                         root.drag-end-x = self.mouse-x;
                         root.drag-end-y = self.mouse-y;
-                        if (root.active-tool == 11) {
+                        if (root.active-tool == 1 || root.active-tool == 11) {
                             root.drag-updated(
                                 root.drag-start-x,
                                 root.drag-start-y,
