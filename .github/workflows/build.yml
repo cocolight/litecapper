@@ -74,7 +74,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      # 安装依赖：Rust 工具链（含 rustfmt / clippy）、Linux 构建 Slint 所需系统库、拉取 crate。
+      # 安装依赖：Rust 工具链（含 rustfmt / clippy）、Linux 构建 Slint 所需系统库。
       - name: 安装依赖
         if: needs.changes.outputs.code_changed == 'true'
         run: |
@@ -85,7 +85,17 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
             libxrandr-dev libxi-dev libfontconfig-dev libgl1-mesa-dev pkg-config
-          cargo fetch
+
+      # 缓存 Cargo 依赖与构建产物：仅 main 写入缓存，PR 只恢复，避免污染主分支缓存。
+      - name: 缓存 Cargo 依赖与构建产物
+        if: needs.changes.outputs.code_changed == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: 拉取 crate
+        if: needs.changes.outputs.code_changed == 'true'
+        run: cargo fetch
 
       # 门禁 + 测试 + Lint 都在这一个脚本里，本地跑同一条命令结果一致。
       # 测试与 Lint 的具体命令在 .agents/test-cmd、.agents/lint-cmd 各填一行。
@@ -116,7 +126,15 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
-          cargo fetch
+
+      - name: 缓存 Cargo 依赖与构建产物
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: 拉取 crate
+        shell: bash
+        run: cargo fetch
 
       # 真实抓屏测试（tests/capture_windows.rs）在此执行；无需额外系统库。
       - name: 门禁与测试
