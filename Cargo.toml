@@ -35,8 +35,8 @@ raw-window-handle = "0.6"
 slint-build = "1.19"
 
 [dev-dependencies]
-# 只用于自动界面测试：无窗口 Slint 后端，不进入应用构建或安装包。
-i-slint-backend-testing = "=1.19.1"
+# 只用于自动界面测试：无窗口 Slint 后端与软件渲染快照，不进入应用构建或安装包。
+i-slint-backend-testing = { version = "=1.19.1", features = ["renderer-software"] }
 
 # 默认 `cargo run` 使用 dev 配置；标注整帧像素处理、模糊与 PNG 编码在未优化下明显卡顿。
 [profile.dev]
