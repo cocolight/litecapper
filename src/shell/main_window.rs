@@ -6,6 +6,7 @@ use slint::ComponentHandle;
 use litecapper::app::capture_flow;
 use litecapper::capture::Frame;
 use litecapper::export::{ExportReport, LatestFrame};
+#[cfg(windows)]
 use litecapper::platform;
 use litecapper::settings::Settings;
 
