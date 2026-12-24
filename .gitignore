@@ -21,6 +21,8 @@ out/
 # 密钥（绝不提交）
 *.key
 *.pem
+*.pfx
+*.cer
 .env
 .env.*
 !.env.example

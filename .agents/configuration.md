@@ -219,3 +219,17 @@ Secret scanning 与代码扫描在私有仓库要付费方案，按需取舍。�
 | `autostart` | 布尔，默认 `false`；Windows 写入当前用户注册表 Run 项，非 Windows 仅保存设置值 |
 | 损坏回退 | JSON 无法解析或字段类型非法 → 整份回退默认值并在状态栏提示；仅 `hotkey` 非法 → 回退默认快捷键并提示，其他字段保留 |
 | 写入方式 | 先写 `settings.json.tmp` 再替换，避免半截配置 |
+
+## 10. 本地测试签名（Windows）
+
+本机自动化测试遇到「打开文件 - 安全警告 / 无法验证发布者」时，用 `scripts/dev-sign.ps1` 处理 `cargo build` 产出的 exe：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/dev-sign.ps1 -ExePath target\debug\litecapper.exe
+```
+
+脚本生成（或复用）自签名代码签名证书 `CN=litecapper Local Test Signer`，私钥只留在 `Cert:\CurrentUser\My`，公钥导入 `Cert:\CurrentUser\Root` 与 `Cert:\CurrentUser\TrustedPublisher`，用 `signtool`（或 `Set-AuthenticodeSignature`）签名并清除 `Zone.Identifier`。默认当前用户范围，无需管理员；要覆盖同一机器上的其他用户，加 `-MachineScope` 并以管理员运行。
+
+弹窗由来源标记（MOTW）与无受信任签名共同触发，所以两个动作缺一不可。按微软 [SmartScreen 声誉文档](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)，自签名证书在 SmartScreen 声誉上等同于未签名；若仍出现蓝色「Windows 保护了你的电脑」，须在专用测试机上以管理员运行 `-SmartScreenPolicy Off`（写 `HKLM:\SOFTWARE\Policies\Microsoft\Windows\System` 的 `EnableSmartScreen=0`），测试完用 `-SmartScreenPolicy Default` 恢复。
+
+该证书与策略仅限本机自动化测试，禁止用于对外分发、Release 或提交任何 `.pfx` / `.cer` 文件。
