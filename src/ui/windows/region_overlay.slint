@@ -1,0 +1,615 @@
+// 全屏选区遮罩：冻结桌面底图 + 半透明蒙层 + 选区边框；窗口背景保留不透明色作兜底。
+import { AnnotationPreviewLayer } from "../components/annotation_preview_layer.slint";
+import { AnnotationTextInput } from "../components/annotation_text_input.slint";
+import { AnnotationToolbar } from "../components/annotation_toolbar.slint";
+import { PickerPreview } from "../components/picker_preview.slint";
+import { SelectionHandles } from "../components/selection_handles.slint";
+import { FreehandPoint, PaletteSwatch } from "../types.slint";
+
+export component RegionOverlay inherits Window {
+    no-frame: true;
+    background: #000000;
+    forward-focus: key-handler;
+
+    // 选区识别边框与取色十字共用同一强调色，线宽分别集中在这里维护。
+    property <color> canvas-accent: #4da6ff;
+    property <length> selection-stroke: 3px;
+    property <length> picker-cross-width: 2px;
+
+    callback region-selected(length, length, length, length);
+    callback region-cancelled();
+    callback pointer-moved(length, length);
+    callback window-clicked(length, length);
+    callback toolbar-drag-started(length, length);
+    callback toolbar-drag-moved(length, length);
+    callback toolbar-drag-ended(length, length);
+
+    callback annotation-tool-changed(int);
+    callback annotation-color-changed(int);
+    callback annotation-size-changed(int);
+    callback annotation-arrow-style-changed(int);
+    callback annotation-drag-updated(length, length, length, length, length, length);
+    callback annotation-drag-finished(length, length, length, length, length, length);
+    callback annotation-freehand-started(length, length, length, length);
+    callback annotation-freehand-moved(length, length, length, length);
+    callback annotation-freehand-finished(length, length, length, length);
+    callback annotation-text-anchor-chosen(length, length, length, length);
+    callback annotation-text-submitted(string);
+    callback annotation-text-cancelled();
+    callback annotation-number-chosen(length, length, length, length);
+    callback annotation-select-chosen(length, length, length, length);
+    callback annotation-delete-selected();
+    callback annotation-undo();
+    callback annotation-redo();
+    callback annotation-copy-requested();
+    callback annotation-save-requested();
+    callback annotation-pin-requested();
+    callback pointer-hover(length, length);
+    callback resize-hover(length, length);
+    callback resize-pressed(length, length);
+    callback resize-dragged(length, length);
+    callback resize-released(length, length);
+    callback resize-cancelled();
+    callback region-move-pressed(length, length);
+    callback region-move-dragged(length, length);
+    callback region-move-released(length, length);
+    callback region-move-cancelled();
+    callback picker-shift-toggle();
+    callback picker-copy();
+    callback picker-drawing(bool);
+    callback picker-left-canvas();
+
+    // 进入区域截图时抓取的整屏冻结帧，由 Rust 侧在显示前设置。
+    in property <image> frozen;
+    in property <[PaletteSwatch]> palette;
+    in-out property <bool> selecting: false;
+    in-out property <length> sel-x;
+    in-out property <length> sel-y;
+    in-out property <length> sel-w;
+    in-out property <length> sel-h;
+    in-out property <length> selection-anchor-x: 0px;
+    in-out property <length> selection-anchor-y: 0px;
+    // 区域截图编辑态：松开后保留冻结遮罩，在选区内直接标注。
+    in-out property <bool> editing: false;
+    in-out property <bool> delivering: false;
+    in-out property <bool> moving-region: false;
+    in-out property <image> draft-preview;
+    in-out property <length> draft-preview-x: 0px;
+    in-out property <length> draft-preview-y: 0px;
+    in-out property <length> draft-preview-w: 0px;
+    in-out property <length> draft-preview-h: 0px;
+    in-out property <float> draft-physical-width: 1;
+    in-out property <float> draft-physical-height: 1;
+    in-out property <float> annotation-stroke-width: 4;
+    in-out property <color> annotation-color: #ff3b30;
+    in-out property <string> draft-status: "";
+    in-out property <int> active-tool: 0;
+    in-out property <int> color-index: 0;
+    in-out property <int> size-index: 1;
+    in-out property <int> arrow-style-index: 0;
+    // Rust 手势编排经 annotate::arrow 计算并实时发布的唯一预览几何，Slint 只透传与绘制。
+    in-out property <[float]> arrow-geometry: [];
+    in-out property <bool> can-undo: false;
+    in-out property <bool> can-redo: false;
+    in-out property <bool> has-draft-selection: false;
+    in-out property <float> draft-selection-x: 0;
+    in-out property <float> draft-selection-y: 0;
+    in-out property <float> draft-selection-w: 0;
+    in-out property <float> draft-selection-h: 0;
+    in-out property <string> text-input: "";
+    in-out property <bool> has-text-anchor: false;
+    in-out property <length> text-anchor-x: 0px;
+    in-out property <length> text-anchor-y: 0px;
+    in-out property <bool> dragging: false;
+    in-out property <bool> preview-pending: false;
+    in-out property <length> drag-start-x: 0px;
+    in-out property <length> drag-start-y: 0px;
+    in-out property <length> drag-end-x: 0px;
+    in-out property <length> drag-end-y: 0px;
+    property <int> drag-arrow-style: 0;
+    // Rust 唯一笔画缓冲发布的只读屏幕逻辑轨迹；提交用的物理轨迹裁剪与采样简化也由 Rust 完成。
+    in-out property <[FreehandPoint]> freehand-points: [];
+    in-out property <length> toolbar-x: 0px;
+    in-out property <length> toolbar-y: 0px;
+    in-out property <length> toolbar-width: 880px;
+    in-out property <length> toolbar-height: 90px;
+    in-out property <bool> toolbar-manual: false;
+    // 视口不足 896 逻辑像素时由 Rust 切换为紧凑工具栏（仅输出按钮隐藏文字）。
+    in-out property <bool> toolbar-compact: false;
+    in-out property <length> draft-status-y: 0px;
+    in-out property <bool> resizing: false;
+    in-out property <string> size-label-text: "";
+    in-out property <bool> size-label-visible: false;
+    in-out property <length> size-label-x: 0px;
+    in-out property <length> size-label-y: 0px;
+    in-out property <length> size-label-width: 168px;
+    in-out property <length> size-label-height: 28px;
+    in-out property <int> hovered-handle: -1;
+    in-out property <bool> picker-visible: false;
+    in-out property <image> picker-image;
+    in-out property <length> picker-x: 0px;
+    in-out property <length> picker-y: 0px;
+    in-out property <float> picker-grid-side: 120;
+    in-out property <float> picker-width: 120;
+    in-out property <float> picker-height: 168;
+    in-out property <string> picker-coordinate: "";
+    in-out property <string> picker-color-text: "";
+    in-out property <color> picker-swatch: #ffffff;
+
+    // 窗口选择模式：悬停高亮最上层候选窗口，点击确认；与拖选模式互斥。
+    in-out property <bool> window-mode: false;
+    in-out property <string> hint: "";
+    in-out property <bool> has-highlight: false;
+    in-out property <length> highlight-x;
+    in-out property <length> highlight-y;
+    in-out property <length> highlight-w;
+    in-out property <length> highlight-h;
+    in-out property <string> highlight-title: "";
+    // 新建遮罩窗口在首次鼠标移动前，底层指针位置可能仍是默认 (0,0)；
+    // 用 pointer-seen 等待首个真实移动事件，避免把选区起点错误落到屏幕左上角。
+    in-out property <bool> pointer-seen: false;
+    in-out property <bool> pending-start: false;
+
+    pure function annotation-view-scale() -> float {
+        let physical = root.draft-physical-width > 0 ? root.draft-physical-width : 1;
+        (root.sel-w / 1px) / physical
+    }
+
+    pure function text-editor-width() -> length {
+        min(240px, root.sel-w)
+    }
+
+    pure function text-editor-x() -> length {
+        max(0px, min(root.text-anchor-x, max(0px, root.sel-w - root.text-editor-width())))
+    }
+
+    pure function text-editor-y() -> length {
+        max(0px, min(root.text-anchor-y + 6px, max(0px, root.sel-h - 36px)))
+    }
+
+    key-handler := FocusScope {
+        x: 0;
+        y: 0;
+        width: 1px;
+        height: 1px;
+        key-pressed(event) => {
+            if (root.has-text-anchor) {
+                return reject;
+            }
+            if (event.text == Key.Shift) {
+                if (!event.repeat && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta) {
+                    root.picker-shift-toggle();
+                }
+                return accept;
+            }
+            if (root.editing) {
+                if (root.delivering) {
+                    return accept;
+                }
+                if (event.text == Key.Escape) {
+                    if (root.moving-region) { root.region-move-cancelled(); return accept; }
+                    if (root.resizing) { root.resize-cancelled(); return accept; }
+                    root.region-cancelled();
+                    return accept;
+                }
+                let ctrl = event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta;
+                let plain = !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta;
+                let z-key = event.text == Key.Z || event.text == "z" || event.text == "Z";
+                let y-key = event.text == Key.Y || event.text == "y" || event.text == "Y";
+                let c-key = event.text == Key.C || event.text == "c" || event.text == "C";
+                let s-key = event.text == Key.S || event.text == "s" || event.text == "S";
+                if (ctrl && z-key) {
+                    if (event.modifiers.shift) {
+                        if (root.can-redo) { root.annotation-redo(); }
+                    } else if (root.can-undo) {
+                        root.annotation-undo();
+                    }
+                    return accept;
+                }
+                if (ctrl && y-key) {
+                    if (root.can-redo) { root.annotation-redo(); }
+                    return accept;
+                }
+                if (ctrl && c-key) {
+                    root.annotation-copy-requested();
+                    return accept;
+                }
+                if (ctrl && s-key) {
+                    root.annotation-save-requested();
+                    return accept;
+                }
+                if ((event.text == Key.Delete || event.text == Key.Backspace) && root.has-draft-selection) {
+                    root.annotation-delete-selected();
+                    return accept;
+                }
+                if (event.text == Key.Return) {
+                    root.annotation-copy-requested();
+                    return accept;
+                }
+                if (plain) {
+                    let key = event.text;
+                    if (key == "v" || key == "V") { root.annotation-tool-changed(6); return accept; }
+                    if (key == "r" || key == "R") { root.annotation-tool-changed(0); return accept; }
+                    if (key == "e" || key == "E") { root.annotation-tool-changed(8); return accept; }
+                    if (key == "l" || key == "L") { root.annotation-tool-changed(9); return accept; }
+                    if (key == "f" || key == "F") { root.annotation-tool-changed(10); return accept; }
+                    if (key == "a" || key == "A") { root.annotation-tool-changed(1); return accept; }
+                    if (key == "t" || key == "T") { root.annotation-tool-changed(2); return accept; }
+                    if (key == "m" || key == "M") { root.annotation-tool-changed(3); return accept; }
+                    if (key == "b" || key == "B") { root.annotation-tool-changed(4); return accept; }
+                    if (key == "s" || key == "S") { root.annotation-tool-changed(11); return accept; }
+                    if (key == "n" || key == "N") { root.annotation-tool-changed(5); return accept; }
+                    if (key == "h" || key == "H") { root.annotation-tool-changed(7); return accept; }
+                    if (key == "c" || key == "C") { if (root.picker-visible) { root.picker-copy(); } return accept; }
+                }
+                return reject;
+            }
+            if (event.text == Key.Escape) {
+                root.region-cancelled();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    changed editing => {
+        if (root.editing) {
+            key-handler.focus();
+        }
+    }
+
+    changed has-text-anchor => {
+        if (root.has-text-anchor) {
+            text-editor.focus();
+        } else if (root.editing) {
+            key-handler.focus();
+        }
+    }
+
+    // 冻结桌面底图铺满全屏，坐标与物理像素一一对应。
+    Image {
+        source: root.frozen;
+        width: root.width;
+        height: root.height;
+        image-fit: fill;
+    }
+
+    // 选择阶段覆盖整屏；进入编辑态后只压暗选区之外。
+    Rectangle {
+        visible: !root.editing && (root.window-mode || root.sel-w <= 0px || root.sel-h <= 0px);
+        background: rgba(0, 0, 0, 0.45);
+    }
+    Rectangle { visible: root.editing || (!root.window-mode && root.sel-w > 0px && root.sel-h > 0px); x: 0px; y: 0px; width: root.width; height: max(0px, root.sel-y); background: rgba(0, 0, 0, 0.45); }
+    Rectangle { visible: root.editing || (!root.window-mode && root.sel-w > 0px && root.sel-h > 0px); x: 0px; y: root.sel-y + root.sel-h; width: root.width; height: max(0px, root.height - root.sel-y - root.sel-h); background: rgba(0, 0, 0, 0.45); }
+    Rectangle { visible: root.editing || (!root.window-mode && root.sel-w > 0px && root.sel-h > 0px); x: 0px; y: root.sel-y; width: max(0px, root.sel-x); height: root.sel-h; background: rgba(0, 0, 0, 0.45); }
+    Rectangle { visible: root.editing || (!root.window-mode && root.sel-w > 0px && root.sel-h > 0px); x: root.sel-x + root.sel-w; y: root.sel-y; width: max(0px, root.width - root.sel-x - root.sel-w); height: root.sel-h; background: rgba(0, 0, 0, 0.45); }
+
+    // 选区内显示裁剪后的底图 + 标注合成结果。
+    Rectangle {
+        x: root.sel-x; y: root.sel-y; width: root.sel-w; height: root.sel-h;
+        visible: root.editing; clip: true; background: transparent;
+        Image {
+            x: root.draft-preview-x - root.sel-x;
+            y: root.draft-preview-y - root.sel-y;
+            width: root.draft-preview-w;
+            height: root.draft-preview-h;
+            source: root.draft-preview;
+            image-fit: fill;
+        }
+    }
+
+    // 选区识别边框；实色加粗并与取色十字共用强调色。
+    Rectangle {
+        x: root.sel-x;
+        y: root.sel-y;
+        width: root.sel-w;
+        height: root.sel-h;
+        visible: !root.window-mode && root.sel-w > 0px && root.sel-h > 0px;
+        border-width: root.selection-stroke;
+        border-color: root.canvas-accent;
+        background: transparent;
+    }
+
+    // 窗口选择模式：高亮当前悬停的最上层窗口。
+    Rectangle {
+        x: root.highlight-x;
+        y: root.highlight-y;
+        width: root.highlight-w;
+        height: root.highlight-h;
+        visible: root.window-mode && root.has-highlight;
+        border-width: 2px;
+        border-color: #4da6ff;
+        background: rgba(77, 166, 255, 0.15);
+    }
+
+    // 窗口选择提示与当前窗口标题。
+    Text {
+        x: 0px;
+        y: 16px;
+        width: root.width;
+        height: 48px;
+        visible: root.window-mode;
+        text: root.has-highlight && root.highlight-title != ""
+            ? root.hint + "：" + root.highlight-title
+            : root.hint;
+        color: #ffffff;
+        font-size: 16px;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+
+    TouchArea {
+        mouse-cursor: root.selecting ? crosshair : default;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.move) {
+                root.pointer-seen = true;
+                if (!root.window-mode) { root.pointer-hover(self.mouse-x, self.mouse-y); }
+            }
+            if (root.window-mode) {
+                if (event.kind == PointerEventKind.move) {
+                    root.pointer-moved(self.mouse-x, self.mouse-y);
+                } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                    if (root.pointer-seen) { root.pointer-moved(self.mouse-x, self.mouse-y); }
+                } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                    if (root.pointer-seen) { root.window-clicked(self.mouse-x, self.mouse-y); }
+                }
+                return;
+            }
+            if (root.editing || root.delivering) { return; }
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.selection-anchor-x = self.mouse-x;
+                root.selection-anchor-y = self.mouse-y;
+                root.sel-x = self.mouse-x;
+                root.sel-y = self.mouse-y;
+                root.sel-w = 0px;
+                root.sel-h = 0px;
+                root.selecting = true;
+            } else if (event.kind == PointerEventKind.move) {
+                if (root.selecting) {
+                    root.sel-x = min(root.selection-anchor-x, self.mouse-x);
+                    root.sel-y = min(root.selection-anchor-y, self.mouse-y);
+                    root.sel-w = abs(self.mouse-x - root.selection-anchor-x);
+                    root.sel-h = abs(self.mouse-y - root.selection-anchor-y);
+                    root.pointer-hover(self.mouse-x, self.mouse-y);
+                }
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                if (root.selecting) {
+                    root.sel-x = min(root.selection-anchor-x, self.mouse-x);
+                    root.sel-y = min(root.selection-anchor-y, self.mouse-y);
+                    root.sel-w = abs(self.mouse-x - root.selection-anchor-x);
+                    root.sel-h = abs(self.mouse-y - root.selection-anchor-y);
+                    root.selecting = false;
+                    root.region-selected(root.sel-x, root.sel-y, root.sel-w, root.sel-h);
+                }
+            }
+        }
+    }
+
+
+    // 选区内标注交互层：本地坐标从选区左上角开始，越界内容被裁剪。
+    Rectangle {
+        x: root.sel-x;
+        y: root.sel-y;
+        width: root.sel-w;
+        height: root.sel-h;
+        visible: root.editing;
+        clip: true;
+        background: transparent;
+
+        AnnotationPreviewLayer {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            active: root.dragging || root.preview-pending;
+            active-tool: root.active-tool;
+            annotation-color: root.annotation-color;
+            annotation-stroke-width: root.annotation-stroke-width;
+            view-scale: root.annotation-view-scale();
+            drag-start-x: root.drag-start-x;
+            drag-start-y: root.drag-start-y;
+            drag-end-x: root.drag-end-x;
+            drag-end-y: root.drag-end-y;
+            arrow-style-index: (root.dragging || root.preview-pending) ? root.drag-arrow-style : root.arrow-style-index;
+            freehand-points: root.freehand-points;
+            arrow-geometry: root.arrow-geometry;
+            selection-visible: root.has-draft-selection;
+            selection-x: root.draft-selection-x * root.annotation-view-scale() * 1px;
+            selection-y: root.draft-selection-y * root.annotation-view-scale() * 1px;
+            selection-w: root.draft-selection-w * root.annotation-view-scale() * 1px;
+            selection-h: root.draft-selection-h * root.annotation-view-scale() * 1px;
+        }
+        text-editor := AnnotationTextInput {
+            x: root.text-editor-x();
+            y: root.text-editor-y();
+            width: root.text-editor-width();
+            visible: root.has-text-anchor;
+            enabled: root.has-text-anchor;
+            text <=> root.text-input;
+            submitted(text) => { root.annotation-text-submitted(text); }
+            cancelled => { root.annotation-text-cancelled(); }
+        }
+        TouchArea {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            mouse-cursor: root.active-tool == 7 ? move : default;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.move) {
+                    root.pointer-hover(root.sel-x + self.mouse-x, root.sel-y + self.mouse-y);
+                }
+                if (root.has-text-anchor || root.delivering) {
+                    return;
+                }
+                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                    if (root.active-tool == 7) {
+                        root.moving-region = true;
+                        root.region-move-pressed(root.sel-x + self.mouse-x, root.sel-y + self.mouse-y);
+                    } else if (root.active-tool == 6) {
+                        root.annotation-select-chosen(self.mouse-x, self.mouse-y, self.width, self.height);
+                    } else if (root.active-tool == 5) {
+                        root.annotation-number-chosen(self.mouse-x, self.mouse-y, self.width, self.height);
+                    } else if (root.active-tool == 2) {
+                        root.has-text-anchor = true;
+                        root.text-anchor-x = max(0px, min(self.mouse-x, max(0px, self.width - root.text-editor-width())));
+                        root.text-anchor-y = max(0px, min(self.mouse-y, max(0px, self.height - 42px)));
+                        root.annotation-text-anchor-chosen(self.mouse-x, self.mouse-y, self.width, self.height);
+                    } else {
+                        root.dragging = true;
+                        root.drag-arrow-style = root.arrow-style-index;
+                        root.picker-drawing(true);
+                        root.drag-start-x = self.mouse-x;
+                        root.drag-start-y = self.mouse-y;
+                        root.drag-end-x = self.mouse-x;
+                        root.drag-end-y = self.mouse-y;
+                        if (root.active-tool == 10) {
+                            root.annotation-freehand-started(self.mouse-x, self.mouse-y, self.width, self.height);
+                        }
+                    }
+                } else if (event.kind == PointerEventKind.move && root.moving-region) {
+                    root.region-move-dragged(root.sel-x + self.mouse-x, root.sel-y + self.mouse-y);
+                } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.moving-region) {
+                    root.moving-region = false;
+                    root.region-move-released(root.sel-x + self.mouse-x, root.sel-y + self.mouse-y);
+                } else if (event.kind == PointerEventKind.move && root.dragging) {
+                    root.drag-end-x = self.mouse-x;
+                    root.drag-end-y = self.mouse-y;
+                    if (root.active-tool == 11) {
+                        root.annotation-drag-updated(
+                            root.drag-start-x,
+                            root.drag-start-y,
+                            self.mouse-x,
+                            self.mouse-y,
+                            self.width,
+                            self.height,
+                        );
+                    }
+                    if (root.active-tool == 10) {
+                        root.annotation-freehand-moved(self.mouse-x, self.mouse-y, self.width, self.height);
+                    }
+                } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.dragging) {
+                    root.dragging = false;
+                    root.picker-drawing(false);
+                    root.preview-pending = true;
+                    root.drag-end-x = self.mouse-x;
+                    root.drag-end-y = self.mouse-y;
+                    if (root.active-tool == 10) {
+                        root.annotation-freehand-finished(self.mouse-x, self.mouse-y, self.width, self.height);
+                    } else {
+                        root.annotation-drag-finished(
+                            root.drag-start-x,
+                            root.drag-start-y,
+                            self.mouse-x,
+                            self.mouse-y,
+                            self.width,
+                            self.height,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    SelectionHandles {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        visible: root.editing && !root.has-text-anchor && !root.delivering && !root.dragging && !root.preview-pending;
+        sel-x: root.sel-x;
+        sel-y: root.sel-y;
+        sel-w: root.sel-w;
+        sel-h: root.sel-h;
+        resizing: root.resizing;
+        hovered-handle: root.hovered-handle;
+        hover(gx, gy) => { root.resize-hover(gx, gy); }
+        pressed(gx, gy) => { root.resize-pressed(gx, gy); }
+        dragged(gx, gy) => { root.resize-dragged(gx, gy); }
+        released(gx, gy) => { root.resize-released(gx, gy); }
+    }
+    // 尺寸提示仅显示 Rust 给的最终物理像素文本与位置。
+    Rectangle {
+        visible: root.size-label-visible && !root.window-mode; x: root.size-label-x; y: root.size-label-y; width: root.size-label-width; height: root.size-label-height; border-radius: 4px; background: rgba(18, 21, 28, 0.90);
+        Text { width: parent.width; height: parent.height; text: root.size-label-text; color: #ffffff; font-size: 12px; font-family: "monospace"; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+    }
+    // 放大镜位于画布装饰之上、工具栏之下；位图已由 Rust 最近邻放大。
+    PickerPreview {
+        visible: root.picker-visible && !root.window-mode;
+        x: root.picker-x;
+        y: root.picker-y;
+        width: root.picker-width * 1px;
+        height: root.picker-height * 1px;
+        sample-image: root.picker-image;
+        grid-side: root.picker-grid-side;
+        cross-width: root.picker-cross-width;
+        accent: root.canvas-accent;
+        coordinate: root.picker-coordinate;
+        color-text: root.picker-color-text;
+        color-swatch: root.picker-swatch;
+    }
+
+    // 悬浮工具栏：优先在选区外，遮罩窗口内绘制，不抢焦点也不另开窗口。
+    TouchArea {
+        x: root.toolbar-x; y: root.toolbar-y; width: root.toolbar-width; height: root.toolbar-height;
+        visible: root.editing;
+        pointer-event(event) => { if (event.kind == PointerEventKind.move) { root.picker-left-canvas(); } }
+    }
+    AnnotationToolbar {
+        x: root.toolbar-x;
+        y: root.toolbar-y;
+        width: root.toolbar-width;
+        height: root.toolbar-height;
+        visible: root.editing;
+        floating: true;
+        show-move-tool: true;
+        compact: root.toolbar-compact;
+        active-tool: root.active-tool;
+        color-index: root.color-index;
+        palette: root.palette;
+        size-index: root.size-index;
+        arrow-style-index: root.arrow-style-index;
+        can-undo: root.can-undo;
+        can-redo: root.can-redo;
+        has-selection: root.has-draft-selection;
+        output-busy: root.delivering;
+        text-editing: root.has-text-anchor;
+        tool-changed(index) => { root.annotation-tool-changed(index); }
+        color-changed(index) => { root.annotation-color-changed(index); }
+        size-changed(index) => { root.annotation-size-changed(index); }
+        arrow-style-changed(index) => { root.annotation-arrow-style-changed(index); }
+        delete-selected => { root.annotation-delete-selected(); }
+        undo => { root.annotation-undo(); }
+        redo => { root.annotation-redo(); }
+        copy-requested => { root.annotation-copy-requested(); }
+        save-requested => { root.annotation-save-requested(); }
+        pin-requested => { root.annotation-pin-requested(); }
+        close-requested => { root.region-cancelled(); }
+        drag-started(x, y) => { root.toolbar-drag-started(root.toolbar-x + x, root.toolbar-y + y); }
+        drag-moved(x, y) => { root.toolbar-drag-moved(root.toolbar-x + x, root.toolbar-y + y); }
+        drag-ended(x, y) => { root.toolbar-drag-ended(root.toolbar-x + x, root.toolbar-y + y); }
+    }
+
+    // 状态条贴在工具栏外侧；实际 y 由 Rust 按工作区选边并避让任务栏，拖到屏幕边缘也不截断。
+    Rectangle {
+        visible: root.editing && root.draft-status != "";
+        x: root.toolbar-x;
+        y: root.draft-status-y;
+        width: root.toolbar-width;
+        height: 24px;
+        border-radius: 6px;
+        background: rgba(18, 21, 28, 0.86);
+        Text {
+            x: 10px;
+            width: parent.width - 20px;
+            height: parent.height;
+            text: root.draft-status;
+            color: #e4eaf4;
+            font-size: 12px;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+    }
+}

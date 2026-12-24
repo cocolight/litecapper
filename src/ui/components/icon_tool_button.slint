@@ -1,0 +1,26 @@
+// 标注工具栏的图标按钮。
+import { GlyphIcon } from "glyph_icon.slint";
+
+export component IconToolButton inherits Rectangle {
+    in property <string> glyph;
+    in property <string> tooltip;
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    background: !root.enabled ? transparent : root.active ? #2563eb : area.has-hover ? #343b4a : transparent;
+
+    area := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+    GlyphIcon {
+        x: 9px;
+        y: 9px;
+        kind: root.glyph;
+        tint: !root.enabled ? #596273 : root.active ? #ffffff : #d5dbe6;
+    }
+    Tooltip { text: @markdown("\{root.tooltip}"); }
+}

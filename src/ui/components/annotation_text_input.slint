@@ -1,0 +1,19 @@
+// 就地标注文字输入：继承 LineEdit，统一样式与 Enter/Esc 语义；位置和文本由窗口提供。
+import { LineEdit } from "std-widgets.slint";
+
+export component AnnotationTextInput inherits LineEdit {
+    callback submitted(string);
+    callback cancelled();
+
+    height: 36px;
+    placeholder-text: "输入文字，Enter 提交";
+    font-size: 16px;
+    accepted(text) => { root.submitted(text); }
+    key-pressed(event) => {
+        if (event.text == Key.Escape) {
+            root.cancelled();
+            return accept;
+        }
+        return reject;
+    }
+}

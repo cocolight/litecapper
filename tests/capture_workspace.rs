@@ -1,10 +1,13 @@
 // 区域截图编辑草稿与悬浮工具栏定位的纯逻辑测试。
 
+use std::sync::Arc;
+
 use litecapper::annotate::{Annotation, Point, ToolKind};
 use litecapper::app::capture_workspace::{
     RegionDraft, TOOLBAR_COMPACT_SIZE, TOOLBAR_WIDE_MIN_VIEWPORT_WIDTH, TOOLBAR_WIDE_SIZE,
     ToolbarDrag, ToolbarPlacement, clamp_toolbar_position, drag_toolbar_position, place_toolbar,
     place_toolbar_status_y, preview_logical_selection, resolve_toolbar, toolbar_size_for_viewport,
+    visible_controls_viewport,
 };
 use litecapper::capture::Frame;
 use litecapper::region::{RegionError, Selection};
@@ -26,11 +29,92 @@ fn gradient_frame(width: u32, height: u32) -> Frame {
     }
 }
 
+#[test]
+fn draft_accepts_shared_frozen_frame_without_copying_its_buffer() {
+    let frozen = Arc::new(gradient_frame(40, 30));
+    let mut draft = RegionDraft::from_shared_frozen(
+        Arc::clone(&frozen),
+        Selection {
+            x: 5.0,
+            y: 5.0,
+            width: 30.0,
+            height: 20.0,
+        },
+        1.0,
+    )
+    .expect("有效选区应创建草稿");
+    assert!(Arc::ptr_eq(&draft.frozen_arc(), &frozen));
+    assert!(draft.begin_resize(litecapper::region::ResizeHandle::West));
+    assert!(
+        draft.update_resize((2.0, 0.0), (40, 30), (1, 1)).is_some(),
+        "应有调整后的候选几何"
+    );
+    assert!(draft.commit_resize());
+    assert!(
+        Arc::ptr_eq(&draft.frozen_arc(), &frozen),
+        "编辑与历史不替换冻结帧"
+    );
+}
+
 fn pixel(frame: &Frame, x: u32, y: u32) -> [u8; 4] {
     let index = ((y * frame.width + x) * 4) as usize;
     frame.rgba[index..index + 4]
         .try_into()
         .expect("像素应为四个字节")
+}
+
+#[test]
+fn controls_viewport_subtracts_taskbar_at_200_percent_scale() {
+    let viewport = visible_controls_viewport((3840, 2160), 2.0, Some((0, 0, 3840, 2080)));
+    assert_eq!(viewport, (1920.0, 1040.0));
+}
+
+#[test]
+fn controls_viewport_clips_at_fractional_175_percent_scale() {
+    let viewport = visible_controls_viewport((2520, 1680), 1.75, Some((0, 0, 2520, 1640)));
+    assert!((viewport.0 - 1440.0).abs() < 0.01);
+    assert!((viewport.1 - 1640.0 / 1.75).abs() < 0.01);
+}
+
+#[test]
+fn controls_viewport_without_work_area_uses_full_frozen_logical_size() {
+    assert_eq!(
+        visible_controls_viewport((3840, 2160), 2.0, None),
+        (1920.0, 1080.0)
+    );
+}
+
+#[test]
+fn controls_viewport_falls_back_to_unit_scale_when_scale_is_invalid() {
+    let area = Some((0, 0, 1920, 1040));
+    assert_eq!(
+        visible_controls_viewport((3840, 2160), f32::NAN, area),
+        (1920.0, 1040.0)
+    );
+    assert_eq!(
+        visible_controls_viewport((3840, 2160), 0.0, area),
+        (1920.0, 1040.0)
+    );
+    assert_eq!(
+        visible_controls_viewport((3840, 2160), -1.0, area),
+        (1920.0, 1040.0)
+    );
+}
+
+#[test]
+fn controls_viewport_ignores_invalid_work_area_and_clamps_to_screen() {
+    assert_eq!(
+        visible_controls_viewport((3840, 2160), 2.0, Some((0, 0, 0, 1040))),
+        (1920.0, 1080.0)
+    );
+    assert_eq!(
+        visible_controls_viewport((3840, 2160), 2.0, Some((-1, 0, 3840, 2080))),
+        (1920.0, 1080.0)
+    );
+    assert_eq!(
+        visible_controls_viewport((3840, 2160), 2.0, Some((200, 100, 1920, 1040))),
+        (1060.0, 570.0)
+    );
 }
 
 #[test]
@@ -238,6 +322,25 @@ fn committing_resize_translates_all_annotations_without_changing_style_order_or_
     );
     assert!(draft.can_undo());
     assert_eq!(draft.compose().unwrap().width, 33);
+}
+
+#[test]
+fn effective_region_tracks_preview_resize_without_committing_the_draft() {
+    let mut draft = rich_draft();
+    let committed = draft.region();
+    assert_eq!(draft.effective_region(), committed);
+
+    assert!(draft.begin_resize(litecapper::region::ResizeHandle::West));
+    let preview = draft
+        .update_resize((2.0, 0.0), (40, 30), (1, 1))
+        .expect("调整中应有候选几何");
+    assert_eq!(draft.effective_region(), preview);
+    assert_eq!(draft.effective_snapshot().region, preview);
+    assert_eq!(draft.region(), committed, "未松开前不改已提交选区");
+
+    assert!(draft.commit_resize());
+    assert_eq!(draft.effective_region(), preview);
+    assert_eq!(draft.region(), preview);
 }
 
 #[test]

@@ -1,0 +1,39 @@
+// 启动页主按钮：支持主操作/次操作与禁用态。
+
+export component LauncherButton inherits Rectangle {
+    in property <string> label;
+    in property <string> caption: "";
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: root.caption == "" ? 44px : 60px;
+    border-radius: 10px;
+    border-width: root.primary ? 0px : 1px;
+    border-color: #d9dde5;
+    background: !root.enabled ? #f1f3f6 : root.primary
+        ? (area.pressed ? #006ad8 : area.has-hover ? #0077ed : #0a84ff)
+        : (area.pressed ? #e8edf5 : area.has-hover ? #f5f8fc : #ffffff);
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 1px;
+        Text {
+            text: root.label;
+            color: root.enabled ? (root.primary ? #ffffff : #1d1d1f) : #9ca3af;
+            font-size: 15px;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+        Text {
+            visible: root.caption != "";
+            text: root.caption;
+            color: root.primary ? rgba(255, 255, 255, 0.82) : #6e6e73;
+            font-size: 11px;
+            horizontal-alignment: center;
+        }
+    }
+    area := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}

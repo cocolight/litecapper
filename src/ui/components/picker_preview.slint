@@ -1,0 +1,33 @@
+// 取色放大镜：只展示 Rust 已放大好的位图、十字、坐标与当前色值，不处理指针事件。
+export component PickerPreview inherits Rectangle {
+    in property <image> sample-image;
+    in property <float> grid-side: 108;
+    in property <length> cross-width: 2px;
+    in property <color> accent: #4da6ff;
+    in property <string> coordinate;
+    in property <string> color-text;
+    in property <color> color-swatch;
+
+    border-radius: 6px;
+    background: rgba(18, 21, 28, 0.96);
+    border-width: 1px;
+    border-color: rgba(255, 255, 255, 0.22);
+
+    Image {
+        x: 0px;
+        y: 0px;
+        width: root.grid-side * 1px;
+        height: root.grid-side * 1px;
+        source: root.sample-image;
+        image-fit: fill;
+    }
+    Rectangle { x: (root.grid-side / 2) * 1px - root.cross-width / 2; y: 0px; width: root.cross-width; height: (root.grid-side / 9 * 4) * 1px; background: root.accent; }
+    Rectangle { x: (root.grid-side / 2) * 1px - root.cross-width / 2; y: (root.grid-side / 9 * 5) * 1px; width: root.cross-width; height: (root.grid-side / 9 * 4) * 1px; background: root.accent; }
+    Rectangle { x: 0px; y: (root.grid-side / 2) * 1px - root.cross-width / 2; width: (root.grid-side / 9 * 4) * 1px; height: root.cross-width; background: root.accent; }
+    Rectangle { x: (root.grid-side / 9 * 5) * 1px; y: (root.grid-side / 2) * 1px - root.cross-width / 2; width: (root.grid-side / 9 * 4) * 1px; height: root.cross-width; background: root.accent; }
+    // 中心白框保留识别对比，四边与蓝臂同宽且沿格边严密相接。
+    Rectangle { x: (root.grid-side / 9 * 4) * 1px; y: (root.grid-side / 9 * 4) * 1px; width: (root.grid-side / 9) * 1px; height: (root.grid-side / 9) * 1px; background: transparent; border-width: root.cross-width; border-color: #ffffff; }
+    Text { x: 7px; y: root.grid-side * 1px + 3px; width: parent.width - 14px; height: 15px; text: root.coordinate; color: #e4eaf4; font-size: 11px; font-family: "monospace"; }
+    Rectangle { x: 7px; y: root.grid-side * 1px + 23px; width: 13px; height: 13px; border-radius: 2px; background: root.color-swatch; border-width: 1px; border-color: rgba(255, 255, 255, 0.45); }
+    Text { x: 25px; y: root.grid-side * 1px + 21px; width: parent.width - 31px; height: 17px; text: root.color-text; color: #ffffff; font-size: 12px; font-family: "monospace"; }
+}

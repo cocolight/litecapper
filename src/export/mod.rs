@@ -55,11 +55,16 @@ impl std::error::Error for ExportError {}
 
 /// 最近一帧的共享槽：截图回传时写入，导出按钮读取。
 #[derive(Clone, Debug, Default)]
-pub struct LatestFrame(Arc<Mutex<Option<Frame>>>);
+pub struct LatestFrame(Arc<Mutex<Option<Arc<Frame>>>>);
 
 impl LatestFrame {
     /// 保存一帧，覆盖上一次的截图。
     pub fn set(&self, frame: Frame) {
+        self.set_shared(Arc::new(frame));
+    }
+
+    /// 保存一帧的共享句柄，覆盖上一次的截图；不复制像素。
+    pub fn set_shared(&self, frame: Arc<Frame>) {
         if let Ok(mut slot) = self.0.lock() {
             *slot = Some(frame);
         }
@@ -67,8 +72,13 @@ impl LatestFrame {
 
     /// 取出最近一帧（克隆出来，不持锁做编码）。
     pub fn get(&self) -> Result<Frame, ExportError> {
+        self.get_shared().map(|frame| frame.as_ref().clone())
+    }
+
+    /// 取出最近一帧的共享句柄；后台导出、标注和贴图只共享只读帧，不复制像素。
+    pub fn get_shared(&self) -> Result<Arc<Frame>, ExportError> {
         let slot = self.0.lock().map_err(|_| ExportError::Poisoned)?;
-        slot.clone().ok_or(ExportError::NoFrame)
+        slot.as_ref().cloned().ok_or(ExportError::NoFrame)
     }
 
     /// 是否有可导出的帧。
@@ -103,7 +113,7 @@ pub struct ExportReport {
 }
 
 /// 在工作线程执行一次完整导出（PNG + 按选项决定是否写剪贴板）。
-pub fn export_both(frame: Frame, options: &ExportOptions) -> ExportReport {
+pub fn export_both(frame: &Frame, options: &ExportOptions) -> ExportReport {
     let png = match &options.save_dir {
         Some(dir) if is_default_save_dir(dir) => png::PngTarget::with_default_dir(dir.clone()),
         Some(dir) => png::PngTarget::with_dir(dir.clone()),
@@ -113,8 +123,8 @@ pub fn export_both(frame: Frame, options: &ExportOptions) -> ExportReport {
 }
 
 /// 只把一帧写入剪贴板，不保存 PNG；供标注工作台的「复制」使用。
-pub fn copy_only(frame: Frame) -> Result<ExportOutcome, ExportError> {
-    copy_only_with(&frame, &clipboard::ClipboardTarget)
+pub fn copy_only(frame: &Frame) -> Result<ExportOutcome, ExportError> {
+    copy_only_with(frame, &clipboard::ClipboardTarget)
 }
 
 /// 使用指定剪贴板目标完成仅复制，便于测试不触碰系统剪贴板的调用边界。
@@ -126,13 +136,13 @@ pub fn copy_only_with(
 }
 
 /// 只把一帧保存为 PNG，不写剪贴板；供标注工作台的「保存」使用。
-pub fn save_png_only(frame: Frame, options: &ExportOptions) -> Result<ExportOutcome, ExportError> {
+pub fn save_png_only(frame: &Frame, options: &ExportOptions) -> Result<ExportOutcome, ExportError> {
     let png = match &options.save_dir {
         Some(dir) if is_default_save_dir(dir) => png::PngTarget::with_default_dir(dir.clone()),
         Some(dir) => png::PngTarget::with_dir(dir.clone()),
         None => png::PngTarget::default(),
     };
-    save_png_only_with(&frame, &png)
+    save_png_only_with(frame, &png)
 }
 
 /// 只有实际使用系统默认图片目录时才允许默认目录后备；用户自定义目录失败必须明确报告。
@@ -157,14 +167,14 @@ pub fn save_png_only_with(
 
 /// 用指定目标执行导出：`copy_to_clipboard=false` 时不调用剪贴板目标。
 pub fn export_with_targets(
-    frame: Frame,
+    frame: &Frame,
     options: &ExportOptions,
     png: &dyn ExportTarget,
     clipboard: &dyn ExportTarget,
 ) -> ExportReport {
-    let png_result = png.export(&frame);
+    let png_result = png.export(frame);
     let clipboard_result = if options.copy_to_clipboard {
-        Some(clipboard.export(&frame))
+        Some(clipboard.export(frame))
     } else {
         None
     };

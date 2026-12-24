@@ -1,0 +1,78 @@
+// 箭头实时预览的纯绘制组件：所有几何点由 Rust 手势编排调用 annotate::arrow 计算并发布。
+// 本文件只根据类型标记选择画轴、填充头或开口翼线，不计算方向、头长、翼宽或楔形。
+export component ArrowPreview inherits Rectangle {
+    background: transparent;
+    // 23 个槽位：轴起止、起止端点、终/始翼点、楔形点，末尾为双向/开口/渐粗标记。
+    in property <[float]> geometry: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    in property <float> stroke-width: 4;
+    in property <float> view-scale: 1;
+    in property <color> tint: #ff3b30;
+
+    pure function doubled() -> bool { root.geometry[20] > 0.5 }
+    pure function opened() -> bool { root.geometry[21] > 0.5 }
+    pure function tapered() -> bool { root.geometry[22] > 0.5 }
+
+    Path {
+        x: 0; y: 0; width: parent.width; height: parent.height;
+        viewbox-x: 0; viewbox-y: 0; viewbox-width: parent.width / 1px; viewbox-height: parent.height / 1px;
+        fit: ImageFit.fill;
+        visible: !root.tapered();
+        stroke: root.tint;
+        stroke-width: root.stroke-width * root.view-scale * 1px;
+        MoveTo { x: root.geometry[0]; y: root.geometry[1]; }
+        LineTo { x: root.geometry[2]; y: root.geometry[3]; }
+    }
+    if root.tapered() : Path {
+        x: 0; y: 0; width: parent.width; height: parent.height;
+        viewbox-x: 0; viewbox-y: 0; viewbox-width: parent.width / 1px; viewbox-height: parent.height / 1px;
+        fit: ImageFit.fill;
+        fill: root.tint;
+        MoveTo { x: root.geometry[4]; y: root.geometry[5]; }
+        LineTo { x: root.geometry[16]; y: root.geometry[17]; }
+        LineTo { x: root.geometry[8]; y: root.geometry[9]; }
+        LineTo { x: root.geometry[6]; y: root.geometry[7]; }
+        LineTo { x: root.geometry[10]; y: root.geometry[11]; }
+        LineTo { x: root.geometry[18]; y: root.geometry[19]; }
+        Close { }
+    }
+    if !root.opened() && !root.tapered() : Path {
+        x: 0; y: 0; width: parent.width; height: parent.height;
+        viewbox-x: 0; viewbox-y: 0; viewbox-width: parent.width / 1px; viewbox-height: parent.height / 1px;
+        fit: ImageFit.fill;
+        fill: root.tint;
+        MoveTo { x: root.geometry[6]; y: root.geometry[7]; }
+        LineTo { x: root.geometry[8]; y: root.geometry[9]; }
+        LineTo { x: root.geometry[10]; y: root.geometry[11]; }
+        Close { }
+    }
+    if !root.opened() && root.doubled() : Path {
+        x: 0; y: 0; width: parent.width; height: parent.height;
+        viewbox-x: 0; viewbox-y: 0; viewbox-width: parent.width / 1px; viewbox-height: parent.height / 1px;
+        fit: ImageFit.fill;
+        fill: root.tint;
+        MoveTo { x: root.geometry[4]; y: root.geometry[5]; }
+        LineTo { x: root.geometry[12]; y: root.geometry[13]; }
+        LineTo { x: root.geometry[14]; y: root.geometry[15]; }
+        Close { }
+    }
+    if root.opened() : Path {
+        x: 0; y: 0; width: parent.width; height: parent.height;
+        viewbox-x: 0; viewbox-y: 0; viewbox-width: parent.width / 1px; viewbox-height: parent.height / 1px;
+        fit: ImageFit.fill;
+        stroke: root.tint;
+        stroke-width: root.stroke-width * root.view-scale * 1px;
+        MoveTo { x: root.geometry[8]; y: root.geometry[9]; }
+        LineTo { x: root.geometry[6]; y: root.geometry[7]; }
+        LineTo { x: root.geometry[10]; y: root.geometry[11]; }
+    }
+    if root.opened() && root.doubled() : Path {
+        x: 0; y: 0; width: parent.width; height: parent.height;
+        viewbox-x: 0; viewbox-y: 0; viewbox-width: parent.width / 1px; viewbox-height: parent.height / 1px;
+        fit: ImageFit.fill;
+        stroke: root.tint;
+        stroke-width: root.stroke-width * root.view-scale * 1px;
+        MoveTo { x: root.geometry[12]; y: root.geometry[13]; }
+        LineTo { x: root.geometry[4]; y: root.geometry[5]; }
+        LineTo { x: root.geometry[14]; y: root.geometry[15]; }
+    }
+}

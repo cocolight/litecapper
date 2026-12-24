@@ -747,12 +747,33 @@ fn drag_rect(start: Point, end: Point) -> Option<(f32, f32, f32, f32)> {
     Some((x, y, width, height))
 }
 
-/// 标注列表与撤销/重做栈（快照式）。
+/// 可逆的单步删除：恢复被移除项的原索引与值。
+#[derive(Clone, Debug, PartialEq)]
+enum UndoStep {
+    /// 反向执行新增：移除最后压入的项，并把该项交给重做栈。
+    RemoveAdded,
+    /// 反向执行删除：把原先移出的标注原位插回。
+    RestoreRemoved {
+        index: usize,
+        annotation: Annotation,
+    },
+}
+
+/// 可逆的单步恢复：重做时移动拥有的标注值，不复制标注载荷。
+#[derive(Clone, Debug, PartialEq)]
+enum RedoStep {
+    /// 重做新增：把撤销时移出的标注压回末尾。
+    Add(Annotation),
+    /// 重做删除：移除由撤销恢复的那一项，并把它交回撤销栈。
+    RemoveRestored { index: usize },
+}
+
+/// 标注列表与可逆操作历史；每步只移动被操作的标注，不克隆整个列表。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AnnotationModel {
     annotations: Vec<Annotation>,
-    undo_stack: Vec<Vec<Annotation>>,
-    redo_stack: Vec<Vec<Annotation>>,
+    undo_stack: Vec<UndoStep>,
+    redo_stack: Vec<RedoStep>,
 }
 
 impl AnnotationModel {
@@ -766,23 +787,16 @@ impl AnnotationModel {
         &self.annotations
     }
 
-    /// 场景层自己记录历史时使用的无栈新增。
-    pub(crate) fn add_untracked(&mut self, annotation: Annotation) {
-        self.annotations.push(annotation);
-    }
-
-    /// 场景层自己记录历史时使用的无栈删除。
-    pub(crate) fn remove_at_untracked(&mut self, index: usize) -> bool {
-        if index >= self.annotations.len() {
-            return false;
+    /// 选区几何变化时平移当前标注；标注步骤历史保持不变，供撤销回到对应几何状态。
+    pub(crate) fn translate_all(&mut self, dx: i32, dy: i32) {
+        if dx == 0 && dy == 0 {
+            return;
         }
-        self.annotations.remove(index);
-        true
-    }
-
-    /// 恢复场景快照中的完整标注列表。
-    pub(crate) fn replace_annotations(&mut self, annotations: Vec<Annotation>) {
-        self.annotations = annotations;
+        self.annotations = self
+            .annotations
+            .iter()
+            .map(|annotation| annotation.translated(dx, dy))
+            .collect();
     }
 
     /// 是否没有任何标注。
@@ -792,7 +806,7 @@ impl AnnotationModel {
 
     /// 添加一条标注，清空重做栈。
     pub fn add(&mut self, annotation: Annotation) {
-        self.undo_stack.push(self.annotations.clone());
+        self.undo_stack.push(UndoStep::RemoveAdded);
         self.redo_stack.clear();
         self.annotations.push(annotation);
     }
@@ -802,29 +816,58 @@ impl AnnotationModel {
         if index >= self.annotations.len() {
             return false;
         }
-        self.undo_stack.push(self.annotations.clone());
+        let annotation = self.annotations.remove(index);
+        self.undo_stack
+            .push(UndoStep::RestoreRemoved { index, annotation });
         self.redo_stack.clear();
-        self.annotations.remove(index);
         true
     }
 
     /// 撤销一步；没有可撤销的操作时返回 `false`。
     pub fn undo(&mut self) -> bool {
-        let Some(previous) = self.undo_stack.pop() else {
+        let Some(step) = self.undo_stack.pop() else {
             return false;
         };
-        let current = std::mem::replace(&mut self.annotations, previous);
-        self.redo_stack.push(current);
+        match step {
+            UndoStep::RemoveAdded => {
+                let Some(annotation) = self.annotations.pop() else {
+                    debug_assert!(false, "新增历史与标注列表不一致");
+                    return false;
+                };
+                self.redo_stack.push(RedoStep::Add(annotation));
+            }
+            UndoStep::RestoreRemoved { index, annotation } => {
+                if index > self.annotations.len() {
+                    debug_assert!(false, "删除历史记录了越界索引");
+                    return false;
+                }
+                self.annotations.insert(index, annotation);
+                self.redo_stack.push(RedoStep::RemoveRestored { index });
+            }
+        }
         true
     }
 
     /// 重做一步；没有可重做的操作时返回 `false`。
     pub fn redo(&mut self) -> bool {
-        let Some(next) = self.redo_stack.pop() else {
+        let Some(step) = self.redo_stack.pop() else {
             return false;
         };
-        let current = std::mem::replace(&mut self.annotations, next);
-        self.undo_stack.push(current);
+        match step {
+            RedoStep::Add(annotation) => {
+                self.annotations.push(annotation);
+                self.undo_stack.push(UndoStep::RemoveAdded);
+            }
+            RedoStep::RemoveRestored { index } => {
+                if index >= self.annotations.len() {
+                    debug_assert!(false, "重做删除指向不存在的标注");
+                    return false;
+                }
+                let annotation = self.annotations.remove(index);
+                self.undo_stack
+                    .push(UndoStep::RestoreRemoved { index, annotation });
+            }
+        }
         true
     }
 

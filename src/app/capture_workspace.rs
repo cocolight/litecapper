@@ -12,7 +12,7 @@ use crate::region::{
     Region, RegionError, ResizeHandle, Selection, logical_to_physical, move_region, resize_region,
 };
 
-/// 进入历史的最小完整编辑状态；标注坐标相对该快照自己的选区左上角。
+/// 渲染与预览携带的选区及标注；标注坐标相对该快照自己的选区左上角。几何历史只存前后 `Region`，标注历史由会话的模型维护。
 #[derive(Clone, Debug, PartialEq)]
 pub struct DraftSnapshot {
     pub region: Region,
@@ -30,6 +30,13 @@ struct ResizeGesture {
     before: DraftSnapshot,
     current: DraftSnapshot,
     kind: GestureKind,
+}
+
+/// 草稿统一历史的一步：标注动作对应模型的一条可逆步骤，几何动作只保存前后选区。
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DraftEdit {
+    Annotation,
+    Geometry { before: Region, after: Region },
 }
 
 /// 将原快照的标注相对新选区平移；绝对屏幕坐标保持不变。
@@ -55,8 +62,8 @@ pub struct RegionDraft {
     frozen: Arc<Frame>,
     region: Region,
     session: AnnotationSession,
-    undo_stack: Vec<DraftSnapshot>,
-    redo_stack: Vec<DraftSnapshot>,
+    undo_stack: Vec<DraftEdit>,
+    redo_stack: Vec<DraftEdit>,
     resize: Option<ResizeGesture>,
     scale_factor: f32,
 }
@@ -77,6 +84,15 @@ impl RegionDraft {
         selection: Selection,
         scale_factor: f32,
     ) -> Result<Self, RegionError> {
+        Self::from_shared_frozen(Arc::new(frozen), selection, scale_factor)
+    }
+
+    /// 接管共享只读冻结帧；草稿、取色与预览工作线程共享同一份整帧，只为当前选区裁剪底图。
+    pub fn from_shared_frozen(
+        frozen: Arc<Frame>,
+        selection: Selection,
+        scale_factor: f32,
+    ) -> Result<Self, RegionError> {
         let region = selection.to_region(scale_factor, (frozen.width, frozen.height))?;
         let base = frozen.crop(&region)?;
         let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
@@ -85,7 +101,7 @@ impl RegionDraft {
             1.0
         };
         Ok(Self {
-            frozen: Arc::new(frozen),
+            frozen,
             region,
             session: AnnotationSession::open(base),
             undo_stack: Vec::new(),
@@ -120,7 +136,12 @@ impl RegionDraft {
         &self.session
     }
 
-    /// 兼容旧调用方的只读访问。
+    /// 宿主通过共享控制命令更新当前会话的工具与样式。
+    pub fn session_mut(&mut self) -> &mut AnnotationSession {
+        &mut self.session
+    }
+
+    /// 当前已提交标注的只读视图；会话仍是标注与历史的唯一所有者。
     pub fn annotations(&self) -> &[Annotation] {
         self.session.annotations()
     }
@@ -130,6 +151,15 @@ impl RegionDraft {
         DraftSnapshot {
             region: self.region,
             annotations: self.session.annotations().to_vec(),
+        }
+    }
+
+    /// 当前展示的有效物理选区：调整几何时为未提交候选，否则为已提交选区。
+    /// 只取几何的界面检查使用它，避免为读一个 Region 复制标注列表。
+    pub fn effective_region(&self) -> Region {
+        match &self.resize {
+            Some(g) => g.current.region,
+            None => self.region,
         }
     }
 
@@ -173,16 +203,19 @@ impl RegionDraft {
         self.session.clear_drag_preview();
     }
 
-    fn record(&mut self, before: DraftSnapshot) {
-        self.undo_stack.push(before);
+    fn record_annotation(&mut self) {
+        self.undo_stack.push(DraftEdit::Annotation);
         self.redo_stack.clear();
     }
 
-    fn apply_snapshot(&mut self, snapshot: &DraftSnapshot) -> Result<(), RegionError> {
-        let base = self.frozen.crop(&snapshot.region)?;
-        self.region = snapshot.region;
-        self.session
-            .restore_document(base, snapshot.annotations.clone());
+    /// 应用已提交的选区几何：底图换为同一冻结帧的新裁剪，当前标注按原点变化平移以保持屏幕位置。
+    fn apply_region_change(&mut self, before: Region, after: Region) -> Result<(), RegionError> {
+        let base = self.frozen.crop(&after)?;
+        let dx = before.x - after.x;
+        let dy = before.y - after.y;
+        self.session.replace_geometry_base(base);
+        self.session.translate_with_geometry(dx, dy);
+        self.region = after;
         Ok(())
     }
 
@@ -238,9 +271,8 @@ impl RegionDraft {
         if self.resize.is_some() {
             return false;
         }
-        let before = self.snapshot();
-        if self.session.add_drag_untracked(start, end) {
-            self.record(before);
+        if self.session.add_drag(start, end) {
+            self.record_annotation();
             true
         } else {
             false
@@ -252,9 +284,8 @@ impl RegionDraft {
         if self.resize.is_some() {
             return false;
         }
-        let before = self.snapshot();
-        if self.session.add_text_untracked(content) {
-            self.record(before);
+        if self.session.add_text(content) {
+            self.record_annotation();
             true
         } else {
             false
@@ -266,9 +297,8 @@ impl RegionDraft {
         if self.resize.is_some() {
             return false;
         }
-        let before = self.snapshot();
-        if self.session.add_freehand_untracked(points) {
-            self.record(before);
+        if self.session.add_freehand(points) {
+            self.record_annotation();
             true
         } else {
             false
@@ -279,9 +309,8 @@ impl RegionDraft {
         if self.resize.is_some() {
             return false;
         }
-        let before = self.snapshot();
-        if self.session.add_number_untracked(point) {
-            self.record(before);
+        if self.session.add_number(point) {
+            self.record_annotation();
             true
         } else {
             false
@@ -292,9 +321,8 @@ impl RegionDraft {
         if self.resize.is_some() {
             return false;
         }
-        let before = self.snapshot();
-        if self.session.delete_selected_untracked() {
-            self.record(before);
+        if self.session.delete_selected() {
+            self.record_annotation();
             true
         } else {
             false
@@ -315,15 +343,20 @@ impl RegionDraft {
         if self.resize.is_some() {
             return false;
         }
-        let Some(previous) = self.undo_stack.pop() else {
+        let Some(step) = self.undo_stack.pop() else {
             return false;
         };
-        let current = self.snapshot();
-        if self.apply_snapshot(&previous).is_ok() {
-            self.redo_stack.push(current);
+        let undone = match step {
+            DraftEdit::Annotation => self.session.undo(),
+            DraftEdit::Geometry { before, after } => {
+                self.apply_region_change(after, before).is_ok()
+            }
+        };
+        if undone {
+            self.redo_stack.push(step);
             true
         } else {
-            self.undo_stack.push(previous);
+            self.undo_stack.push(step);
             false
         }
     }
@@ -331,15 +364,20 @@ impl RegionDraft {
         if self.resize.is_some() {
             return false;
         }
-        let Some(next) = self.redo_stack.pop() else {
+        let Some(step) = self.redo_stack.pop() else {
             return false;
         };
-        let current = self.snapshot();
-        if self.apply_snapshot(&next).is_ok() {
-            self.undo_stack.push(current);
+        let redone = match step {
+            DraftEdit::Annotation => self.session.redo(),
+            DraftEdit::Geometry { before, after } => {
+                self.apply_region_change(before, after).is_ok()
+            }
+        };
+        if redone {
+            self.undo_stack.push(step);
             true
         } else {
-            self.redo_stack.push(next);
+            self.redo_stack.push(step);
             false
         }
     }
@@ -446,7 +484,7 @@ impl RegionDraft {
         Some(next)
     }
 
-    /// 松开提交：未改变不记历史；改变时起始快照入撤销栈并清空重做。
+    /// 松开提交：未改变不记历史；改变时把前后选区作为一步几何记录入撤销栈并清空重做。
     fn commit_geometry(&mut self) -> bool {
         let Some(gesture) = self.resize.take() else {
             return false;
@@ -454,8 +492,11 @@ impl RegionDraft {
         if gesture.current.region == gesture.before.region {
             return false;
         }
-        if self.apply_snapshot(&gesture.current).is_ok() {
-            self.record(gesture.before);
+        let before = gesture.before.region;
+        let after = gesture.current.region;
+        if self.apply_region_change(before, after).is_ok() {
+            self.undo_stack.push(DraftEdit::Geometry { before, after });
+            self.redo_stack.clear();
             true
         } else {
             self.resize = Some(gesture);
@@ -851,6 +892,33 @@ pub fn resize_handle_to_index(handle: ResizeHandle) -> i32 {
         ResizeHandle::West => 7,
     }
 }
+/// 浮层控件可用的逻辑视口：保持整屏坐标系，但从底部/右侧让出系统任务栏。
+///
+/// `work_area` 由外壳从平台查询后注入（物理像素、原点 + 宽高）；本函数只做纯计算，
+/// 供 UI 与测试共用同一套 DPI、非法缩放回退与工作区裁剪规则。
+pub fn visible_controls_viewport(
+    frozen_size: (u32, u32),
+    raw_scale: f32,
+    work_area: Option<(i32, i32, u32, u32)>,
+) -> (f32, f32) {
+    let scale = if raw_scale.is_finite() && raw_scale > 0.0 {
+        raw_scale
+    } else {
+        1.0
+    };
+    let full = (frozen_size.0 as f32 / scale, frozen_size.1 as f32 / scale);
+    match work_area {
+        Some((origin_x, origin_y, width, height))
+            if width > 0 && height > 0 && origin_x >= 0 && origin_y >= 0 =>
+        {
+            let right = (origin_x as u32).saturating_add(width) as f32 / scale;
+            let bottom = (origin_y as u32).saturating_add(height) as f32 / scale;
+            (full.0.min(right), full.1.min(bottom))
+        }
+        _ => full,
+    }
+}
+
 /// 供 UI 保留物理坐标到逻辑长度的唯一换算调用。
 pub fn physical_to_logical(value: i32, scale_factor: f32) -> f32 {
     value as f32

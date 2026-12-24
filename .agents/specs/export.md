@@ -26,15 +26,15 @@
 
 | 项 | 约定 |
 |---|---|
-| 输入 | `Frame`（RGBA8 物理像素）、`ExportOptions { save_dir: Option<PathBuf>, copy_to_clipboard: bool }`（`Default` 为无覆盖目录、开启复制）与 `ExportTarget` 实现；`LatestFrame::set/get` 存取最近帧；单目标入口只使用对应目标 |
+| 输入 | 只读借用 `&Frame`（RGBA8 物理像素）、`ExportOptions { save_dir: Option<PathBuf>, copy_to_clipboard: bool }`（`Default` 为无覆盖目录、开启复制）与 `ExportTarget` 实现；`LatestFrame::set/get` 存取最近帧，`set_shared/get_shared` 存取共享只读帧；单目标入口只使用对应目标 |
 | 输出 | `ExportOutcome { target, detail }`：PNG 的 `detail` 为完整保存路径；`ExportReport { png: Result<..>, clipboard: Option<Result<..>> }`，剪贴板关闭时为 `None`；单目标入口返回对应目标的 `Result<ExportOutcome, ExportError>` |
 | 依赖 | `image`（仅 png feature）编码 PNG；Windows 剪贴板用 `arboard`；Windows 目录解析用系统 Known Folder，失败回退 `%USERPROFILE%/Pictures/litecapper` |
 | 不变式 | 无效帧在编码/写剪贴板前被拒绝；PNG 不覆盖已存在文件（同秒递增 `-2`、`-3`）；某个目标失败不影响另一个目标的结果记录；`copy_to_clipboard=false` 时不调用剪贴板目标；`save_dir` 为空路径在写盘前返回 `PngFailed` |
 
 ## 正常流程
 
-1. 最近一帧写入 `LatestFrame`，导出时克隆读取，不持锁做编码。
-2. `export_both(frame, options)` 先导出 PNG：`save_dir` 为 `Some` 时用指定目录，否则取默认 `litecapper` 目录。
+1. 最近一帧写入 `LatestFrame`；`get_shared` 为后台导出、标注与贴图返回同一只读帧句柄，不复制像素；兼容入口 `get` 返回独立的 owned 副本。取得句柄后不持锁编码，覆盖槽位不改变此前句柄的内容。
+2. `export_both(&frame, options)` 借用帧先导出 PNG：`save_dir` 为 `Some` 时用指定目录，否则取默认 `litecapper` 目录。借用入口不取得帧所有权，不要求调用方为导出复制像素。
 3. `copy_to_clipboard` 开启时再调用剪贴板目标；关闭时 `ExportReport::clipboard` 为 `None`。
 4. 调用方根据 `ExportReport` 分别展示各目标的结果。
 5. 只要剪贴板时调用 `copy_only`，只调用剪贴板目标；只保存 PNG 时调用 `save_png_only`，只调用 PNG 目标并忽略 `copy_to_clipboard`。组合导出与设置开关语义不变。
@@ -80,3 +80,5 @@
 | 2026-12-16 | 升 baseline，初版 | 导出目标与命名/路径契约已稳定 |
 | 2026-12-21 | `export_both` 增加 `ExportOptions`（保存目录覆盖、剪贴板开关）；新增 AC-11～AC-13 | ROADMAP #12 用户设置改动导出行为 |
 | 2026-12-21 | 新增仅复制、仅保存 PNG 的单目标入口；新增 AC-14、AC-15 | ROADMAP #14 标注工作台需要独立的复制与保存动作 |
+| 2026-12-24 | 导出规范入口改为借用 `&Frame`，返回值与目标行为不变 | 调用方保留最近截图或与其他任务共享底图时不再为导出深拷贝整帧 |
+| 2026-12-24 | `LatestFrame` 内部改存 `Arc<Frame>`，新增 `set_shared/get_shared`；原 `set/get` 契约保持 | 最近帧到标注、导出与贴图之间共享只读像素，避免整帧复制 |
