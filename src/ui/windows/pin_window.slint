@@ -1,0 +1,56 @@
+// 贴图窗口：无边框置顶显示来源帧；整窗拖动、滚轮缩放、右上角关闭。
+export component PinWindow inherits Window {
+    title: "Litecapper 贴图";
+    no-frame: true;
+    always-on-top: true;
+    background: #000000;
+
+    in property <image> pin-image;
+    callback zoom-requested(float);
+    callback close-requested();
+
+    Image {
+        source: root.pin-image;
+        width: root.width;
+        height: root.height;
+        image-fit: fill;
+    }
+
+    // 整窗拖动；子 TouchArea 只处理滚轮缩放，不阻挡拖动。
+    WindowMoveArea {
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            scroll-event(event) => {
+                root.zoom-requested(event.delta-y / 1px);
+                return accept;
+            }
+        }
+    }
+
+    // 右上角关闭按钮，悬停时高亮。
+    close-area := TouchArea {
+        x: root.width - 24px;
+        y: 4px;
+        width: 20px;
+        height: 20px;
+        clicked => { root.close-requested(); }
+
+        Rectangle {
+            width: parent.width;
+            height: parent.height;
+            border-radius: 10px;
+            background: close-area.has-hover ? #e81123 : rgba(0, 0, 0, 0.55);
+
+            Text {
+                text: "×";
+                width: parent.width;
+                height: parent.height;
+                color: #ffffff;
+                font-size: 16px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

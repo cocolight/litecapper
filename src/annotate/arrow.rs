@@ -138,6 +138,77 @@ impl ArrowGeometry {
     }
 }
 
+/// 实时预览的只读几何（视图逻辑坐标）。与最终栅格化共享同一组头、轴、楔形点。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ArrowPreviewGeometry {
+    pub start: Point,
+    pub end: Point,
+    pub shaft_start: Point,
+    pub shaft_end: Point,
+    pub end_left: Point,
+    pub end_right: Point,
+    pub start_left: Point,
+    pub start_right: Point,
+    pub taper_plus: Point,
+    pub taper_minus: Point,
+    pub double: bool,
+    pub open: bool,
+    pub tapered: bool,
+}
+
+/// 由视图逻辑端点计算预览几何：换算到物理坐标调用唯一 `geometry`，再把结果映射回视图坐标。
+pub fn preview_geometry(
+    start: Point,
+    end: Point,
+    stroke_width: f32,
+    view_scale: f32,
+    style: ArrowStyle,
+) -> Option<ArrowPreviewGeometry> {
+    if !start.x.is_finite()
+        || !start.y.is_finite()
+        || !end.x.is_finite()
+        || !end.y.is_finite()
+        || !view_scale.is_finite()
+        || view_scale <= 0.0
+    {
+        return None;
+    }
+    let inverse = 1.0 / view_scale;
+    let physical = geometry(
+        Point {
+            x: start.x * inverse,
+            y: start.y * inverse,
+        },
+        Point {
+            x: end.x * inverse,
+            y: end.y * inverse,
+        },
+        stroke_width,
+        style,
+    )?;
+    let map = |point: Point| Point {
+        x: point.x * view_scale,
+        y: point.y * view_scale,
+    };
+    let start_head = physical.start_head;
+    let taper = physical.taper;
+    Some(ArrowPreviewGeometry {
+        start,
+        end,
+        shaft_start: map(physical.shaft_start),
+        shaft_end: map(physical.shaft_end),
+        end_left: map(physical.end_head.left),
+        end_right: map(physical.end_head.right),
+        start_left: map(start_head.map_or(physical.end_head.left, |h| h.left)),
+        start_right: map(start_head.map_or(physical.end_head.right, |h| h.right)),
+        taper_plus: map(taper.map_or(physical.end_head.base, |t| t.plus_base)),
+        taper_minus: map(taper.map_or(physical.end_head.base, |t| t.minus_base)),
+        double: style.is_double(),
+        open: style.is_open(),
+        tapered: style.is_tapered(),
+    })
+}
+
 /// 解析箭头几何；距离小于 1 物理像素、非有限坐标或非正描边宽返回 `None`。
 pub(crate) fn geometry(
     from: Point,
@@ -468,5 +539,85 @@ mod tests {
         let (x, y, w, h) = g.bounds();
         assert!(x <= 10.0 - 8.0 + 1e-4 && x + w >= 110.0 + 8.0 - 1e-4);
         assert!(y <= 50.0 - 8.0 - 8.0 + 1e-4 && y + h >= 50.0 + 8.0 + 8.0 - 1e-4);
+    }
+
+    #[test]
+    fn preview_geometry_reuses_canonical_points_at_every_scale_and_style() {
+        let cases = [
+            (20.0, 35.0, 140.0, 35.0),
+            (160.0, 90.0, 12.0, 78.0),
+            (75.0, 30.0, 76.0, 92.0),
+        ];
+        let near = |a: Point, b: Point| (a.x - b.x).abs() < 1e-3 && (a.y - b.y).abs() < 1e-3;
+        for style in ArrowStyle::ALL {
+            for scale in [1.0f32, 1.25, 1.75] {
+                for width in [2.0f32, 4.0, 12.0] {
+                    for (x1, y1, x2, y2) in cases {
+                        let start = Point { x: x1, y: y1 };
+                        let end = Point { x: x2, y: y2 };
+                        let physical = geometry(
+                            Point {
+                                x: x1 / scale,
+                                y: y1 / scale,
+                            },
+                            Point {
+                                x: x2 / scale,
+                                y: y2 / scale,
+                            },
+                            width,
+                            style,
+                        )
+                        .unwrap();
+                        let preview = preview_geometry(start, end, width, scale, style).unwrap();
+                        let mapped = |p: Point| Point {
+                            x: p.x * scale,
+                            y: p.y * scale,
+                        };
+                        assert!(near(preview.start, start) && near(preview.end, end));
+                        assert!(near(preview.shaft_start, mapped(physical.shaft_start)));
+                        assert!(near(preview.shaft_end, mapped(physical.shaft_end)));
+                        assert!(near(preview.end_left, mapped(physical.end_head.left)));
+                        assert!(near(preview.end_right, mapped(physical.end_head.right)));
+                        assert_eq!(preview.double, style.is_double());
+                        assert_eq!(preview.open, style.is_open());
+                        assert_eq!(preview.tapered, style.is_tapered());
+                        if let Some(head) = physical.start_head {
+                            assert!(near(preview.start_left, mapped(head.left)));
+                            assert!(near(preview.start_right, mapped(head.right)));
+                        }
+                        if let Some(taper) = physical.taper {
+                            assert!(near(preview.taper_plus, mapped(taper.plus_base)));
+                            assert!(near(preview.taper_minus, mapped(taper.minus_base)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn preview_geometry_rejects_invalid_and_uses_physical_minimum_length() {
+        let p0 = Point { x: 10.0, y: 20.0 };
+        for style in ArrowStyle::ALL {
+            let short = Point { x: 10.8, y: 20.0 };
+            assert!(preview_geometry(p0, short, 4.0, 1.0, style).is_none());
+            assert!(preview_geometry(p0, Point { x: 11.2, y: 20.0 }, 4.0, 1.0, style).is_some());
+        }
+        assert!(preview_geometry(p0, p0, 4.0, 0.0, ArrowStyle::SingleSolid).is_none());
+        assert!(preview_geometry(p0, p0, 4.0, f32::NAN, ArrowStyle::SingleSolid).is_none());
+        assert!(preview_geometry(p0, p0, 0.0, 1.0, ArrowStyle::SingleSolid).is_none());
+        assert!(
+            preview_geometry(
+                p0,
+                Point {
+                    x: f32::NAN,
+                    y: 20.0
+                },
+                4.0,
+                1.0,
+                ArrowStyle::SingleSolid
+            )
+            .is_none()
+        );
     }
 }

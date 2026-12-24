@@ -1,0 +1,349 @@
+// 标注工具栏：工具/样式选择与交付动作的公共视图，由主窗口与遮罩共用。
+import { PaletteSwatch } from "../types.slint";
+import { ActionButton } from "action_button.slint";
+import { IconToolButton } from "icon_tool_button.slint";
+import { ArrowStyleChoice, ColorSwatch, SizeChoice, ToolDivider } from "annotation_toolbar_controls.slint";
+
+export component AnnotationToolbar inherits Rectangle {
+    in property <int> active-tool: 0;
+    in property <bool> show-move-tool: false;
+    in property <bool> compact: false;
+    in property <int> color-index: 0;
+    in property <[PaletteSwatch]> palette;
+    in property <int> size-index: 1;
+    in property <int> arrow-style-index: 0;
+    in property <bool> can-undo: false;
+    in property <bool> can-redo: false;
+    in property <bool> has-selection: false;
+    in property <bool> output-busy: false;
+    in property <bool> text-editing: false;
+    in property <bool> floating: false;
+    callback tool-changed(int);
+    callback color-changed(int);
+    callback size-changed(int);
+    callback arrow-style-changed(int);
+    callback delete-selected();
+    callback undo();
+    callback redo();
+    callback copy-requested();
+    callback save-requested();
+    callback pin-requested();
+    callback close-requested();
+    // 悬浮工具栏握把：参数为指针在工具栏组件内的逻辑坐标。
+    callback drag-started(length, length);
+    callback drag-moved(length, length);
+    callback drag-ended(length, length);
+
+    height: 90px;
+    background: root.floating ? #20242c : transparent;
+    border-radius: root.floating ? 12px : 0px;
+    border-width: root.floating ? 1px : 0px;
+    border-color: #414958;
+    clip: root.floating;
+    pure function color-applies() -> bool {
+        root.active-tool != 3 && root.active-tool != 4 && root.active-tool != 6 && root.active-tool != 7 && root.active-tool != 11
+    }
+
+    pure function size-label(index: int) -> string {
+        if (root.active-tool == 2 || root.active-tool == 5) {
+            return index == 0 ? "小" : index == 1 ? "中" : "大";
+        }
+        if (root.active-tool == 3 || root.active-tool == 4 || root.active-tool == 11) {
+            return index == 0 ? "弱" : index == 1 ? "中" : "强";
+        }
+        return index == 0 ? "细" : index == 1 ? "中" : "粗";
+    }
+
+    pure function size-title() -> string {
+        if (root.active-tool == 2) { return "字号"; }
+        if (root.active-tool == 5) { return "大小"; }
+        if (root.active-tool == 3 || root.active-tool == 4 || root.active-tool == 11) { return "强度"; }
+        return "粗细";
+    }
+
+    pure function context-hint() -> string {
+        return root.has-selection
+            ? (root.floating ? "已选中标注：按 Delete 删除，按 Esc 放弃截图" : "已选中标注：按 Delete 删除，按 Esc 取消选中")
+            : "点选画布上的标注进行选择";
+    }
+    VerticalLayout {
+        spacing: 0;
+
+        // 主栏：工具分组 + 历史 + 明确的完成动作。
+        Rectangle {
+            height: 52px;
+            background: root.floating ? #20242c : #23262d;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 2px;
+
+                if root.show-move-tool : IconToolButton {
+                    glyph: "move-region";
+                    tooltip: "移动选区 (H)";
+                    enabled: !root.text-editing;
+                    active: root.active-tool == 7;
+                    clicked => { root.tool-changed(7); }
+                }
+                if root.show-move-tool : ToolDivider { }
+                IconToolButton {
+                    glyph: "select";
+                    tooltip: "选择 (V)";
+                    enabled: !root.text-editing;
+                    active: root.active-tool == 6;
+                    clicked => { root.tool-changed(6); }
+                }
+                ToolDivider { }
+                IconToolButton {
+                    glyph: "rect";
+                    tooltip: "矩形 (R)";
+                    enabled: !root.text-editing;
+                    active: root.active-tool == 0;
+                    clicked => { root.tool-changed(0); }
+                }
+                IconToolButton {
+                    glyph: "ellipse";
+                    tooltip: "椭圆 (E)";
+                    enabled: !root.text-editing;
+                    active: root.active-tool == 8;
+                    clicked => { root.tool-changed(8); }
+                }
+                IconToolButton {
+                    glyph: "line";
+                    tooltip: "直线 (L)";
+                    enabled: !root.text-editing;
+                    active: root.active-tool == 9;
+                    clicked => { root.tool-changed(9); }
+                }
+                IconToolButton {
+                    glyph: "arrow";
+                    tooltip: "箭头 (A)";
+                    enabled: !root.text-editing;
+                    active: root.active-tool == 1;
+                    clicked => { root.tool-changed(1); }
+                }
+                IconToolButton {
+                    glyph: "freehand";
+                    tooltip: "画笔 (F)";
+                    enabled: !root.text-editing;
+                    active: root.active-tool == 10;
+                    clicked => { root.tool-changed(10); }
+                }
+                ToolDivider { }
+                IconToolButton {
+                    glyph: "text";
+                    tooltip: "文字 (T)";
+                    enabled: !root.text-editing;
+                    active: root.active-tool == 2;
+                    clicked => { root.tool-changed(2); }
+                }
+                IconToolButton {
+                    glyph: "number";
+                    tooltip: "序号 (N)";
+                    enabled: !root.text-editing;
+                    active: root.active-tool == 5;
+                    clicked => { root.tool-changed(5); }
+                }
+                ToolDivider { }
+                IconToolButton {
+                    glyph: "mosaic";
+                    tooltip: "马赛克 (M)";
+                    enabled: !root.text-editing;
+                    active: root.active-tool == 3;
+                    clicked => { root.tool-changed(3); }
+                }
+                IconToolButton {
+                    glyph: "blur";
+                    tooltip: "模糊 (B)";
+                    enabled: !root.text-editing;
+                    active: root.active-tool == 4;
+                    clicked => { root.tool-changed(4); }
+                }
+                IconToolButton {
+                    glyph: "spotlight";
+                    tooltip: "聚光灯 (S)";
+                    enabled: !root.text-editing;
+                    active: root.active-tool == 11;
+                    clicked => { root.tool-changed(11); }
+                }
+                ToolDivider { }
+                IconToolButton {
+                    glyph: "undo";
+                    tooltip: "撤销 (Ctrl+Z)";
+                    enabled: root.can-undo && !root.text-editing;
+                    clicked => { root.undo(); }
+                }
+                IconToolButton {
+                    glyph: "redo";
+                    tooltip: "重做 (Ctrl+Shift+Z / Ctrl+Y)";
+                    enabled: root.can-redo && !root.text-editing;
+                    clicked => { root.redo(); }
+                }
+                IconToolButton {
+                    glyph: "delete";
+                    tooltip: "删除选中 (Delete)";
+                    enabled: root.has-selection && !root.text-editing;
+                    clicked => { root.delete-selected(); }
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                ActionButton {
+                    glyph: "copy";
+                    label: "复制";
+                    tooltip: "复制到剪贴板，不保存文件 (Ctrl+C / Enter)";
+                    primary: true;
+                    compact: root.compact;
+                    width: root.compact ? 36px : 72px;
+                    enabled: !root.text-editing && !root.output-busy;
+                    clicked => { root.copy-requested(); }
+                }
+                ActionButton {
+                    glyph: "save";
+                    label: "保存";
+                    tooltip: "保存 PNG 到设置目录 (Ctrl+S)";
+                    compact: root.compact;
+                    width: root.compact ? 36px : 72px;
+                    enabled: !root.text-editing && !root.output-busy;
+                    clicked => { root.save-requested(); }
+                }
+                ActionButton {
+                    glyph: "pin";
+                    label: "贴图";
+                    tooltip: "把当前结果贴到桌面";
+                    compact: root.compact;
+                    width: root.compact ? 36px : 72px;
+                    enabled: !root.text-editing && !root.output-busy;
+                    clicked => { root.pin-requested(); }
+                }
+                IconToolButton {
+                    glyph: "close";
+                    tooltip: "关闭并放弃未保存标注 (Esc)";
+                    clicked => { root.close-requested(); }
+                }
+            }
+        }
+
+        // 上下文栏：固定高度，样式只作用于下一条新标注。
+        Rectangle {
+            height: 38px;
+            background: root.floating ? #20242c : #1c1f26;
+            HorizontalLayout {
+                width: parent.width;
+                alignment: start;
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 0;
+
+                if root.active-tool == 6 || root.active-tool == 7 : Text {
+                    text: root.active-tool == 7 ? "移动选区：在选区内按住拖动，H 可随时返回" : root.context-hint();
+                    color: #aeb8c8;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                if root.active-tool != 6 && root.active-tool != 7 : HorizontalLayout {
+                    alignment: start;
+                    spacing: 6px;
+
+                    // 用条件元素而非 visible 隐藏，避免不可见控件仍占位把后续分组推到中间。
+                    if root.color-applies() : HorizontalLayout {
+                        alignment: start;
+                        spacing: 4px;
+                        Text {
+                            text: "颜色";
+                            color: #94a0b3;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                        for entry[index] in root.palette : ColorSwatch {
+                            swatch: entry.value;
+                            tooltip: entry.label;
+                            enabled: !root.text-editing;
+                            selected: root.color-index == index;
+                            clicked => { root.color-changed(index); }
+                        }
+                        ToolDivider { height: 18px; }
+                    }
+
+                    Text {
+                        text: root.size-title();
+                        color: #94a0b3;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                    SizeChoice { label: root.size-label(0); enabled: !root.text-editing; selected: root.size-index == 0; clicked => { root.size-changed(0); } }
+                    SizeChoice { label: root.size-label(1); enabled: !root.text-editing; selected: root.size-index == 1; clicked => { root.size-changed(1); } }
+                    SizeChoice { label: root.size-label(2); enabled: !root.text-editing; selected: root.size-index == 2; clicked => { root.size-changed(2); } }
+                    if root.active-tool == 1 : HorizontalLayout {
+                        alignment: start;
+                        spacing: 2px;
+                        padding-left: 3px;
+                        Text {
+                            text: "线头";
+                            color: #94a0b3;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                        ArrowStyleChoice { label: "单实"; tooltip: "单向实心"; enabled: !root.text-editing; selected: root.arrow-style-index == 0; clicked => { root.arrow-style-changed(0); } }
+                        ArrowStyleChoice { label: "双实"; tooltip: "双向实心"; enabled: !root.text-editing; selected: root.arrow-style-index == 1; clicked => { root.arrow-style-changed(1); } }
+                        ArrowStyleChoice { label: "单开"; tooltip: "单向开口"; enabled: !root.text-editing; selected: root.arrow-style-index == 2; clicked => { root.arrow-style-changed(2); } }
+                        ArrowStyleChoice { label: "双开"; tooltip: "双向开口"; enabled: !root.text-editing; selected: root.arrow-style-index == 3; clicked => { root.arrow-style-changed(3); } }
+                        ArrowStyleChoice { label: "渐粗"; tooltip: "渐粗实心"; enabled: !root.text-editing; selected: root.arrow-style-index == 4; clicked => { root.arrow-style-changed(4); } }
+                    }
+                    if root.text-editing && !root.floating : Text {
+                        text: "正在输入文字：Enter 提交，Esc 取消";
+                        color: #94a0b3;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+
+    }
+
+    // 握把只占第二行右端原有留白，不挤占工具按钮。按下后由该 TouchArea 持续抓取指针，
+    // 工具栏跟随移动时交给宿主把组件坐标换算回遮罩坐标，避免相对坐标冻结或偏移。
+    if root.floating : drag-area := TouchArea {
+        x: root.width - 32px;
+        y: root.height - 30px;
+        width: 28px;
+        height: 24px;
+        enabled: !root.text-editing && !root.output-busy;
+        mouse-cursor: self.enabled ? move : default;
+        pointer-event(event) => {
+            if (!root.text-editing && !root.output-busy) {
+                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                    root.drag-started(self.x + self.mouse-x, self.y + self.mouse-y);
+                } else if (event.kind == PointerEventKind.move && self.pressed) {
+                    root.drag-moved(self.x + self.mouse-x, self.y + self.mouse-y);
+                } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                    root.drag-ended(self.x + self.mouse-x, self.y + self.mouse-y);
+                }
+            }
+        }
+        Rectangle {
+            x: 2px; y: 1px; width: 24px; height: 22px; border-radius: 5px;
+            background: drag-area.pressed ? #343b4a : drag-area.has-hover && drag-area.enabled ? #2b323f : transparent;
+        }
+        // 两列三行小圆点，悬停提亮。
+        for row in 3 : Rectangle {
+            for col in 2 : Rectangle {
+                x: 9px + col * 7px;
+                y: 5px + row * 6px;
+                width: 3px;
+                height: 3px;
+                border-radius: 1.5px;
+                background: !drag-area.enabled ? #596273 : drag-area.has-hover || drag-area.pressed ? #e4eaf4 : #94a0b3;
+            }
+        }
+        Tooltip { text: @markdown("按住拖动工具栏"); }
+    }
+}

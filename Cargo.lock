@@ -2769,6 +2769,7 @@ dependencies = [
  "arboard",
  "cosmic-text",
  "global-hotkey",
+ "i-slint-backend-testing",
  "image",
  "raw-window-handle",
  "serde",

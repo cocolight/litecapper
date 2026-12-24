@@ -1,5 +1,7 @@
 // 标注测试：数据模型、渲染像素、撤销恢复、坐标换算与导出验收（跨平台，CI 任意平台可跑）。
 
+use std::sync::Arc;
+
 use image::GenericImageView;
 use litecapper::annotate::{
     self, Annotation, AnnotationModel, AnnotationStyle, Point, SizeLevel, ToolKind,
@@ -44,6 +46,22 @@ fn annotation_color(annotation: &Annotation) -> Option<annotate::Color> {
         | Annotation::Number { color, .. } => Some(*color),
         Annotation::Mosaic { .. } | Annotation::Blur { .. } | Annotation::Spotlight { .. } => None,
     }
+}
+
+#[test]
+fn shared_session_base_stays_same_frame_while_editing_and_composing() {
+    let base = Arc::new(solid_frame(24, 16, [255, 255, 255, 255]));
+    let mut session = AnnotationSession::open_shared(Arc::clone(&base));
+    assert!(Arc::ptr_eq(&session.base_arc(), &base));
+    assert!(session.add_drag(Point { x: 2.0, y: 2.0 }, Point { x: 12.0, y: 10.0 }));
+
+    let composed = session.compose().expect("应可合成");
+    assert!(Arc::ptr_eq(&session.base_arc(), &base));
+    assert!(
+        base.rgba.iter().all(|channel| *channel == 255),
+        "合成不得改写共享底图"
+    );
+    assert_ne!(composed.rgba, base.rgba, "标注应只写入新帧");
 }
 
 #[test]
@@ -361,6 +379,65 @@ fn model_remove_at_removes_only_target_and_undo_restores_list() {
     // 撤销删除恢复到删除前的列表（不含已被撤销掉的文本）。
     assert!(model.undo());
     assert_eq!(model.annotations(), &[rect, arrow]);
+}
+
+#[test]
+fn reversible_model_steps_restore_middle_removals_and_round_trip_additions() {
+    let mut model = AnnotationModel::new();
+    let rect =
+        Annotation::rect_from_drag(Point { x: 0.0, y: 0.0 }, Point { x: 10.0, y: 10.0 }).unwrap();
+    let arrow =
+        Annotation::arrow_from_drag(Point { x: 0.0, y: 0.0 }, Point { x: 20.0, y: 20.0 }).unwrap();
+    let text = Annotation::text_at(Point { x: 3.0, y: 4.0 }, "原位恢复").unwrap();
+    model.add(rect.clone());
+    model.add(arrow.clone());
+    model.add(text.clone());
+
+    assert!(model.remove_at(1));
+    assert_eq!(model.annotations(), &[rect.clone(), text.clone()]);
+    assert!(model.undo(), "撤销删除应把中间项插回原索引");
+    assert_eq!(
+        model.annotations(),
+        &[rect.clone(), arrow.clone(), text.clone()]
+    );
+    assert!(model.redo(), "重做删除仍移除同一索引");
+    assert_eq!(model.annotations(), &[rect.clone(), text.clone()]);
+    assert!(model.undo());
+
+    // 逐步撤销三个新增，再逐步重做；文字和几何内容原样往返。
+    assert!(model.undo());
+    assert!(model.undo());
+    assert!(model.undo());
+    assert!(model.annotations().is_empty());
+    assert!(!model.undo(), "空列表上没有可撤销操作");
+    assert!(model.redo());
+    assert!(model.redo());
+    assert!(model.redo());
+    assert_eq!(
+        model.annotations(),
+        &[rect.clone(), arrow.clone(), text.clone()]
+    );
+    // 三笔新增之后仍需沿原时间线重做此前撤销过的中间删除。
+    assert!(model.can_redo());
+    assert!(model.redo());
+    assert_eq!(model.annotations(), &[rect.clone(), text.clone()]);
+    assert!(!model.redo(), "重做栈耗尽后返回 false");
+
+    // 有重做记录时执行新删除必须清空重做分支；随后 undo/redo 仍往返一致。
+    let mut branched = AnnotationModel::new();
+    branched.add(rect.clone());
+    branched.add(arrow.clone());
+    branched.add(text);
+    assert!(branched.undo());
+    assert!(branched.can_redo());
+    assert!(branched.remove_at(0));
+    assert!(!branched.can_redo(), "新操作应清空重做栈");
+    assert_eq!(branched.annotations(), std::slice::from_ref(&arrow));
+    assert!(branched.undo());
+    assert_eq!(branched.annotations(), &[rect, arrow.clone()]);
+    assert!(branched.redo());
+    assert_eq!(branched.annotations(), std::slice::from_ref(&arrow));
+    assert!(!branched.redo());
 }
 
 #[test]

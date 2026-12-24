@@ -1,0 +1,154 @@
+// 标注实时预览层：橡皮筋、箭头、选中高亮、椭圆、直线与自由画笔；只读输入，不持有窗口状态。
+import { ArrowPreview } from "arrow_preview.slint";
+import { FreehandPoint } from "../types.slint";
+
+export component AnnotationPreviewLayer inherits Rectangle {
+    in property <bool> active: false;
+    in property <int> active-tool: 0;
+    in property <color> annotation-color: #ff3b30;
+    in property <float> annotation-stroke-width: 4;
+    in property <float> view-scale: 1;
+    in property <length> drag-start-x: 0px;
+    in property <length> drag-start-y: 0px;
+    in property <length> drag-end-x: 0px;
+    in property <length> drag-end-y: 0px;
+    in property <int> arrow-style-index: 0;
+    in property <[float]> arrow-geometry: [];
+    in property <[FreehandPoint]> freehand-points: [];
+    in property <bool> selection-visible: false;
+    in property <length> selection-x: 0px;
+    in property <length> selection-y: 0px;
+    in property <length> selection-w: 0px;
+    in property <length> selection-h: 0px;
+
+    background: transparent;
+
+    pure function preview-stroke-width() -> length {
+        (root.annotation-stroke-width * root.view-scale) * 1px
+    }
+
+    pure function drag-left() -> float {
+        min(root.drag-start-x, root.drag-end-x) / 1px
+    }
+
+    pure function drag-top() -> float {
+        min(root.drag-start-y, root.drag-end-y) / 1px
+    }
+
+    pure function drag-width() -> float {
+        abs(root.drag-end-x - root.drag-start-x) / 1px
+    }
+
+    pure function drag-height() -> float {
+        abs(root.drag-end-y - root.drag-start-y) / 1px
+    }
+
+    pure function preview-stroke-px() -> float {
+        root.annotation-stroke-width * root.view-scale
+    }
+
+    pure function ellipse-inset() -> float {
+        let sw = root.preview-stroke-px();
+        let w = root.drag-width();
+        let h = root.drag-height();
+        (w > sw && h > sw) ? sw / 2 : 0
+    }
+
+    pure function ellipse-rx() -> float {
+        max(0.001, root.drag-width() / 2 - root.ellipse-inset())
+    }
+
+    pure function ellipse-ry() -> float {
+        max(0.001, root.drag-height() / 2 - root.ellipse-inset())
+    }
+
+    pure function ellipse-cx() -> float {
+        root.drag-left() + root.drag-width() / 2
+    }
+
+    pure function ellipse-cy() -> float {
+        root.drag-top() + root.drag-height() / 2
+    }
+
+    // 拖动中的矩形橡皮筋：矩形、马赛克、模糊、聚光灯与选择区域共享。
+    Rectangle {
+        x: min(root.drag-start-x, root.drag-end-x);
+        y: min(root.drag-start-y, root.drag-end-y);
+        width: abs(root.drag-end-x - root.drag-start-x);
+        height: abs(root.drag-end-y - root.drag-start-y);
+        visible: root.active && (root.active-tool == 0 || root.active-tool == 3 || root.active-tool == 4 || root.active-tool == 11);
+        border-width: root.active-tool == 11 ? 2px : root.preview-stroke-width();
+        border-color: root.active-tool == 3 || root.active-tool == 4 || root.active-tool == 11 ? #4da6ff : root.annotation-color;
+        background: transparent;
+    }
+    ArrowPreview {
+        x: 0; y: 0; width: parent.width; height: parent.height;
+        visible: root.active && root.active-tool == 1;
+        geometry: root.arrow-geometry;
+        stroke-width: root.annotation-stroke-width;
+        view-scale: root.view-scale;
+        tint: root.annotation-color;
+    }
+    Rectangle {
+        x: root.selection-x;
+        y: root.selection-y;
+        width: root.selection-w;
+        height: root.selection-h;
+        visible: root.selection-visible;
+        border-width: 2px;
+        border-color: #4da6ff;
+        background: rgba(77, 166, 255, 0.12);
+    }
+    // 椭圆预览：描边中心线向内收半个预览描边宽，与 tiny-skia 输出外沿一致。
+    Path {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: parent.width / 1px;
+        viewbox-height: parent.height / 1px;
+        fit: ImageFit.fill;
+        visible: root.active && root.active-tool == 8;
+        stroke: root.annotation-color;
+        stroke-width: root.preview-stroke-width();
+        MoveTo { x: root.ellipse-cx() - root.ellipse-rx(); y: root.ellipse-cy(); }
+        ArcTo { x: root.ellipse-cx() + root.ellipse-rx(); y: root.ellipse-cy(); radius-x: root.ellipse-rx(); radius-y: root.ellipse-ry(); }
+        ArcTo { x: root.ellipse-cx() - root.ellipse-rx(); y: root.ellipse-cy(); radius-x: root.ellipse-rx(); radius-y: root.ellipse-ry(); }
+    }
+    // 直线预览：从按下点到当前点，无箭头头部。
+    Path {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: parent.width / 1px;
+        viewbox-height: parent.height / 1px;
+        fit: ImageFit.fill;
+        visible: root.active && root.active-tool == 9;
+        stroke: root.annotation-color;
+        stroke-width: root.preview-stroke-width();
+        MoveTo { x: root.drag-start-x / 1px; y: root.drag-start-y / 1px; }
+        LineTo { x: root.drag-end-x / 1px; y: root.drag-end-y / 1px; }
+    }
+    // 自由画笔实时轨迹：数组首项是按下点，每个后续采样对应一段到前一点的线段。
+    for point[index] in root.freehand-points : Path {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: parent.width / 1px;
+        viewbox-height: parent.height / 1px;
+        fit: ImageFit.fill;
+        visible: root.active && root.active-tool == 10;
+        stroke: root.annotation-color;
+        stroke-width: root.preview-stroke-width();
+        MoveTo { x: index > 0 ? root.freehand-points[index - 1].x : point.x; y: index > 0 ? root.freehand-points[index - 1].y : point.y; }
+        LineTo { x: point.x; y: point.y; }
+    }
+}
