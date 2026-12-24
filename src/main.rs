@@ -101,9 +101,9 @@ fn main() {
     let frozen: Arc<Mutex<Option<Frame>>> = Arc::new(Mutex::new(None));
     // 当前选区用途：主窗口「区域截图」「长截图」与全局快捷键共用同一遮罩流程。
     let overlay_mode = Arc::new(Mutex::new(OverlayMode::Region));
-    // 标注会话与预览渲染代次：预览渲染在工作线程执行，过期结果丢弃。
+    // 标注会话与预览队列：渲染在工作线程执行；实时拖动及时发布完成帧，离散更新独占世代。
     let annotation_session: Arc<Mutex<Option<AnnotationSession>>> = Arc::new(Mutex::new(None));
-    let annotation_epoch = Arc::new(capture_flow::Epoch::default());
+    let annotation_preview_queue = Arc::new(Mutex::new(capture_flow::PreviewQueue::new()));
     let editor_export_epoch = Arc::new(capture_flow::Epoch::default());
     // 独立标注窗口当前这一次按下到松开的自由画笔原始轨迹（底图物理像素）。
     let editor_freehand_points: Rc<RefCell<Vec<annotate::Point>>> =
@@ -199,7 +199,7 @@ fn main() {
         let weak_editor = editor.as_weak();
         let latest_ui = latest.clone();
         let session_ui = Arc::clone(&annotation_session);
-        let preview_epoch = Arc::clone(&annotation_epoch);
+        let preview_epoch = Arc::clone(&annotation_preview_queue);
         let output_epoch = Arc::clone(&editor_export_epoch);
         app.on_annotate(move || {
             let (Some(app), Some(editor)) = (weak_app.upgrade(), weak_editor.upgrade()) else {
@@ -249,17 +249,23 @@ fn main() {
     {
         let weak_editor = editor.as_weak();
         let session_ui = Arc::clone(&annotation_session);
+        let epoch_ui = Arc::clone(&annotation_preview_queue);
         editor.on_tool_changed(move |index| {
             let Some(tool) = annotate::ToolKind::from_index(index) else {
                 return;
             };
-            let mut guard = match session_ui.lock() {
-                Ok(guard) => guard,
-                Err(_) => return,
-            };
-            if let Some(session) = guard.as_mut() {
+            let had_preview = {
+                let mut guard = match session_ui.lock() {
+                    Ok(guard) => guard,
+                    Err(_) => return,
+                };
+                let Some(session) = guard.as_mut() else {
+                    return;
+                };
+                let had_preview = session.drag_preview().is_some();
                 session.set_tool(tool);
-            }
+                had_preview
+            };
             if let Some(editor) = weak_editor.upgrade() {
                 editor.set_active_tool(index);
                 editor.set_preview_pending(false);
@@ -268,6 +274,10 @@ fn main() {
                     editor.set_has_text_anchor(false);
                 }
                 editor.set_status(format!("当前工具：{}", tool.name()).into());
+            }
+            if had_preview {
+                // 拖动中途切换工具：丢掉未提交的压暗预览，立即重绘已提交内容。
+                request_preview(weak_editor.clone(), session_ui.clone(), epoch_ui.clone());
             }
         });
     }
@@ -317,7 +327,66 @@ fn main() {
     {
         let weak_editor = editor.as_weak();
         let session_ui = Arc::clone(&annotation_session);
-        let epoch_ui = Arc::clone(&annotation_epoch);
+        editor.on_arrow_style_changed(move |index| {
+            let Some(arrow_style) = annotate::ArrowStyle::from_index(index) else {
+                return;
+            };
+            let Ok(mut guard) = session_ui.lock() else {
+                return;
+            };
+            let Some(session) = guard.as_mut() else {
+                return;
+            };
+            session.set_arrow_style(arrow_style);
+            if let Some(editor) = weak_editor.upgrade() {
+                editor.set_arrow_style_index(index);
+            }
+        });
+    }
+
+    // ---- 聚光灯拖动中预览：候选项只参与屏幕合成，松手才提交标注和历史 ----
+    {
+        let weak_editor = editor.as_weak();
+        let session_ui = Arc::clone(&annotation_session);
+        let epoch_ui = Arc::clone(&annotation_preview_queue);
+        editor.on_drag_updated(move |x1, y1, x2, y2, view_w, view_h| {
+            let Some(editor) = weak_editor.upgrade() else {
+                return;
+            };
+            let scale = editor.window().scale_factor();
+            let view_size = (view_w, view_h);
+            let changed = {
+                let Ok(mut guard) = session_ui.lock() else {
+                    return;
+                };
+                let Some(session) = guard.as_mut() else {
+                    return;
+                };
+                let image_size = session.base_size();
+                match annotate::view_to_image((x1, y1), view_size, scale, image_size) {
+                    Some(start) => {
+                        let end =
+                            annotate::view_to_image_clamped((x2, y2), view_size, scale, image_size)
+                                .unwrap_or(start);
+                        session.set_drag_preview(start, end)
+                    }
+                    None => {
+                        let had_preview = session.drag_preview().is_some();
+                        session.clear_drag_preview();
+                        had_preview
+                    }
+                }
+            };
+            if changed {
+                // 实时拖动走非独占请求：先完成的有效中间帧立即显示，不让每个移动都把旧结果作废。
+                request_live_preview(weak_editor.clone(), session_ui.clone(), epoch_ui.clone());
+            }
+        });
+    }
+    {
+        let weak_editor = editor.as_weak();
+        let session_ui = Arc::clone(&annotation_session);
+        let epoch_ui = Arc::clone(&annotation_preview_queue);
         editor.on_drag_finished(move |x1, y1, x2, y2, view_w, view_h| {
             let Some(editor) = weak_editor.upgrade() else {
                 return;
@@ -336,19 +405,24 @@ fn main() {
                 let image_size = session.base_size();
                 let Some(start) = annotate::view_to_image((x1, y1), view_size, scale, image_size)
                 else {
-                    editor.set_preview_pending(false);
+                    session.clear_drag_preview();
+                    drop(guard);
                     editor.set_status("请在截图范围内开始拖动".into());
+                    request_preview(weak_editor.clone(), session_ui.clone(), epoch_ui.clone());
                     return;
                 };
                 let end = annotate::view_to_image_clamped((x2, y2), view_size, scale, image_size)
                     .unwrap_or(start);
-                if !session.add_drag(start, end) {
-                    editor.set_preview_pending(false);
-                    editor.set_status("拖动范围太小，未添加标注".into());
-                    return;
-                }
+                let added = session.add_drag(start, end);
                 editor.set_can_undo(session.can_undo());
                 editor.set_can_redo(session.can_redo());
+                if !added {
+                    drop(guard);
+                    editor.set_status("拖动范围太小，未添加标注".into());
+                    // 松手前可能已经压暗；丢弃候选后重绘已提交内容，避免残留。
+                    request_preview(weak_editor.clone(), session_ui.clone(), epoch_ui.clone());
+                    return;
+                }
                 true
             };
             if added {
@@ -420,7 +494,7 @@ fn main() {
         let weak_editor = editor.as_weak();
         let raw_points = Rc::clone(&editor_freehand_points);
         let session_ui = Arc::clone(&annotation_session);
-        let epoch_ui = Arc::clone(&annotation_epoch);
+        let epoch_ui = Arc::clone(&annotation_preview_queue);
         editor.on_freehand_finished(move |x, y, view_w, view_h| {
             let Some(editor) = weak_editor.upgrade() else {
                 raw_points.borrow_mut().clear();
@@ -503,7 +577,7 @@ fn main() {
     {
         let weak_editor = editor.as_weak();
         let session_ui = Arc::clone(&annotation_session);
-        let epoch_ui = Arc::clone(&annotation_epoch);
+        let epoch_ui = Arc::clone(&annotation_preview_queue);
         editor.on_text_submitted(move |text| {
             let Some(editor) = weak_editor.upgrade() else {
                 return;
@@ -563,7 +637,7 @@ fn main() {
     {
         let weak_editor = editor.as_weak();
         let session_ui = Arc::clone(&annotation_session);
-        let epoch_ui = Arc::clone(&annotation_epoch);
+        let epoch_ui = Arc::clone(&annotation_preview_queue);
         editor.on_undo(move || {
             let Some(editor) = weak_editor.upgrade() else {
                 return;
@@ -594,7 +668,7 @@ fn main() {
     {
         let weak_editor = editor.as_weak();
         let session_ui = Arc::clone(&annotation_session);
-        let epoch_ui = Arc::clone(&annotation_epoch);
+        let epoch_ui = Arc::clone(&annotation_preview_queue);
         editor.on_redo(move || {
             let Some(editor) = weak_editor.upgrade() else {
                 return;
@@ -625,7 +699,7 @@ fn main() {
     {
         let weak_editor = editor.as_weak();
         let session_ui = Arc::clone(&annotation_session);
-        let epoch_ui = Arc::clone(&annotation_epoch);
+        let epoch_ui = Arc::clone(&annotation_preview_queue);
         editor.on_number_chosen(move |x, y, view_w, view_h| {
             let Some(editor) = weak_editor.upgrade() else {
                 return;
@@ -707,7 +781,7 @@ fn main() {
     {
         let weak_editor = editor.as_weak();
         let session_ui = Arc::clone(&annotation_session);
-        let epoch_ui = Arc::clone(&annotation_epoch);
+        let epoch_ui = Arc::clone(&annotation_preview_queue);
         editor.on_delete_selected(move || {
             let Some(editor) = weak_editor.upgrade() else {
                 return;
@@ -885,10 +959,12 @@ fn main() {
         let weak_editor = editor.as_weak();
         let weak_app = app.as_weak();
         let session_ui = Arc::clone(&annotation_session);
-        let epoch_ui = Arc::clone(&annotation_epoch);
+        let epoch_ui = Arc::clone(&annotation_preview_queue);
         let output_epoch = Arc::clone(&editor_export_epoch);
         editor.on_close_requested(move || {
-            epoch_ui.begin();
+            if let Ok(mut scheduler) = epoch_ui.lock() {
+                scheduler.invalidate();
+            }
             output_epoch.begin();
             if let Some(editor) = weak_editor.upgrade() {
                 editor.hide().expect("隐藏标注窗口失败");
@@ -1451,7 +1527,7 @@ fn enter_editor_workspace(
     overlay: &RegionOverlay,
     frozen_slot: &Arc<Mutex<Option<Frame>>>,
     draft_slot: &Arc<Mutex<Option<RegionDraft>>>,
-    preview_epoch: &Arc<capture_flow::Epoch>,
+    preview_queue: &Arc<Mutex<capture_flow::PreviewQueue<DraftPreviewJob>>>,
     frozen_frame: Frame,
     selection: Selection,
     scale_factor: f32,
@@ -1492,7 +1568,9 @@ fn enter_editor_workspace(
             return Err("截图状态异常，请重试".into());
         }
     }
-    preview_epoch.begin();
+    if let Ok(mut scheduler) = preview_queue.lock() {
+        scheduler.invalidate();
+    }
     publish_draft_preview(overlay, &base, physical);
     overlay.set_draft_physical_width(physical.width as f32);
     overlay.set_draft_physical_height(physical.height as f32);
@@ -1500,6 +1578,7 @@ fn enter_editor_workspace(
     overlay.set_annotation_stroke_width(style.size.stroke_width());
     overlay.set_color_index(0);
     overlay.set_size_index(1);
+    overlay.set_arrow_style_index(style.arrow_style.index());
     overlay.set_active_tool(REGION_MOVE_TOOL);
     overlay.set_can_undo(false);
     overlay.set_can_redo(false);
@@ -1575,14 +1654,14 @@ fn open_region_overlay(
     let frame_origin = (frame.origin_x, frame.origin_y);
     let frame_size = (frame.width, frame.height);
     let draft: Arc<Mutex<Option<RegionDraft>>> = Arc::new(Mutex::new(None));
-    let draft_preview_epoch = Arc::new(capture_flow::Epoch::default());
+    let draft_preview_queue = Arc::new(Mutex::new(capture_flow::PreviewQueue::new()));
     let draft_output_epoch = Arc::new(capture_flow::Epoch::default());
     bind_region_editor(
         &overlay,
         weak_app.clone(),
         latest.clone(),
         Arc::clone(&draft),
-        Arc::clone(&draft_preview_epoch),
+        Arc::clone(&draft_preview_queue),
         Arc::clone(&draft_output_epoch),
         Arc::clone(&settings),
         Arc::clone(&frozen),
@@ -1628,7 +1707,7 @@ fn open_region_overlay(
         let weak_app_cb = weak_app.clone();
         let weak_overlay = overlay.as_weak();
         let draft_cb = Arc::clone(&draft);
-        let preview_epoch_cb = Arc::clone(&draft_preview_epoch);
+        let preview_epoch_cb = Arc::clone(&draft_preview_queue);
         let frozen_cb = Arc::clone(&frozen);
         let candidates = Rc::clone(&window_candidates);
         overlay.on_window_clicked(move |x, y| {
@@ -1698,7 +1777,7 @@ fn open_region_overlay(
         let frozen_cb = Arc::clone(&frozen);
         let settings_cb = Arc::clone(&settings);
         let draft_cb = Arc::clone(&draft);
-        let preview_epoch_cb = Arc::clone(&draft_preview_epoch);
+        let preview_epoch_cb = Arc::clone(&draft_preview_queue);
         overlay.on_region_selected(move |x, y, width, height| {
             let (Some(app), Some(overlay)) = (weak_app_cb.upgrade(), weak_overlay.upgrade()) else {
                 return;
@@ -1860,11 +1939,13 @@ fn open_region_overlay(
         let weak_overlay = overlay.as_weak();
         let frozen_cb = Arc::clone(&frozen);
         let draft_cb = Arc::clone(&draft);
-        let preview_epoch_cb = Arc::clone(&draft_preview_epoch);
+        let preview_epoch_cb = Arc::clone(&draft_preview_queue);
         let output_epoch_cb = Arc::clone(&draft_output_epoch);
         overlay.on_region_cancelled(move || {
             if let (Some(app), Some(overlay)) = (weak_app_cb.upgrade(), weak_overlay.upgrade()) {
-                preview_epoch_cb.begin();
+                if let Ok(mut scheduler) = preview_epoch_cb.lock() {
+                    scheduler.invalidate();
+                }
                 output_epoch_cb.begin();
                 overlay.hide().expect("隐藏选区遮罩失败");
                 overlay.set_editing(false);
@@ -1947,7 +2028,7 @@ fn open_region_overlay(
             &overlay,
             &frozen,
             &draft,
-            &draft_preview_epoch,
+            &draft_preview_queue,
             full_frame,
             selection,
             scale,
@@ -2138,11 +2219,36 @@ fn frame_to_image(frame: &Frame) -> slint::Image {
     slint::Image::from_rgba8(buffer)
 }
 
-/// 在工作线程按当前会话重渲染预览；过期结果由 epoch 丢弃。
+/// 独立标注窗口的预览快照；候选是否提交由会话状态决定，世代由 `PreviewQueue` 管理。
+struct EditorPreviewJob {
+    weak_editor: slint::Weak<AnnotationEditor>,
+    base: Frame,
+    annotations: Vec<annotate::Annotation>,
+}
+
+/// 独占刷新屏幕预览（提交、撤销、删除、切工具等）；正式输出仍用 `session.compose()`。
 fn request_preview(
     weak_editor: slint::Weak<AnnotationEditor>,
     session: Arc<Mutex<Option<AnnotationSession>>>,
-    epoch: Arc<capture_flow::Epoch>,
+    queue: Arc<Mutex<capture_flow::PreviewQueue<EditorPreviewJob>>>,
+) {
+    enqueue_editor_preview(weak_editor, session, queue, false);
+}
+
+/// 聚光灯拖动中的实时预览：不切世代，完成的帧及时发布，在途期间只保留最新手势快照。
+fn request_live_preview(
+    weak_editor: slint::Weak<AnnotationEditor>,
+    session: Arc<Mutex<Option<AnnotationSession>>>,
+    queue: Arc<Mutex<capture_flow::PreviewQueue<EditorPreviewJob>>>,
+) {
+    enqueue_editor_preview(weak_editor, session, queue, true);
+}
+
+fn enqueue_editor_preview(
+    weak_editor: slint::Weak<AnnotationEditor>,
+    session: Arc<Mutex<Option<AnnotationSession>>>,
+    queue: Arc<Mutex<capture_flow::PreviewQueue<EditorPreviewJob>>>,
+    live: bool,
 ) {
     let snapshot = {
         let Ok(guard) = session.lock() else {
@@ -2157,25 +2263,56 @@ fn request_preview(
             }
             return;
         };
-        (session.base().clone(), session.annotations().to_vec())
+        (session.base().clone(), session.preview_annotations())
     };
-    let request = epoch.begin();
-    let epoch_thread = Arc::clone(&epoch);
+    let payload = EditorPreviewJob {
+        weak_editor,
+        base: snapshot.0,
+        annotations: snapshot.1,
+    };
+    let started = match queue.lock() {
+        Ok(mut scheduler) => {
+            if live {
+                scheduler.request_live(payload)
+            } else {
+                scheduler.request_exclusive(payload)
+            }
+        }
+        Err(_) => None,
+    };
+    if let Some(job) = started {
+        spawn_editor_preview(job, queue);
+    }
+}
+
+fn spawn_editor_preview(
+    job: capture_flow::PreviewJob<EditorPreviewJob>,
+    queue: Arc<Mutex<capture_flow::PreviewQueue<EditorPreviewJob>>>,
+) {
+    let generation = job.generation;
+    let EditorPreviewJob {
+        weak_editor,
+        base,
+        annotations,
+    } = job.payload;
     thread::spawn(move || {
-        let result = annotate::render(&snapshot.0, &snapshot.1);
+        let result = annotate::render(&base, &annotations);
         let _ = slint::invoke_from_event_loop(move || {
-            if !epoch_thread.is_current(request) {
-                return;
+            let (publish, next) = queue
+                .lock()
+                .map(|mut scheduler| scheduler.finish(generation))
+                .unwrap_or((false, None));
+            if publish && let Some(editor) = weak_editor.upgrade() {
+                match result {
+                    Ok(frame) => editor.set_preview(frame_to_image(&frame)),
+                    Err(err) => editor.set_status(format!("{err}").into()),
+                }
+                // 新预览与合成帧在同一 UI 回调内更新后再撤掉橡皮筋，避免矩形闪一下。
+                editor.set_preview_pending(false);
             }
-            let Some(editor) = weak_editor.upgrade() else {
-                return;
-            };
-            match result {
-                Ok(frame) => editor.set_preview(frame_to_image(&frame)),
-                Err(err) => editor.set_status(format!("{err}").into()),
+            if let Some(next) = next {
+                spawn_editor_preview(next, Arc::clone(&queue));
             }
-            // 新预览与合成帧在同一 UI 回调内更新后再撤掉橡皮筋，避免矩形闪一下。
-            editor.set_preview_pending(false);
         });
     });
 }
@@ -2203,7 +2340,7 @@ fn palette_model() -> ModelRc<PaletteSwatch> {
 fn open_annotation_frame(
     editor: &AnnotationEditor,
     session_ui: &Arc<Mutex<Option<AnnotationSession>>>,
-    preview_epoch: &Arc<capture_flow::Epoch>,
+    preview_queue: &Arc<Mutex<capture_flow::PreviewQueue<EditorPreviewJob>>>,
     output_epoch: &Arc<capture_flow::Epoch>,
     frame: Frame,
 ) -> bool {
@@ -2216,7 +2353,9 @@ fn open_annotation_frame(
     *slot = Some(session);
     drop(slot);
 
-    preview_epoch.begin();
+    if let Ok(mut scheduler) = preview_queue.lock() {
+        scheduler.invalidate();
+    }
     output_epoch.begin();
     editor.set_preview(frame_to_image(&base_preview));
     editor.set_image_physical_width(base_preview.width as f32);
@@ -2225,6 +2364,7 @@ fn open_annotation_frame(
     editor.set_annotation_stroke_width(style.size.stroke_width());
     editor.set_color_index(0);
     editor.set_size_index(1);
+    editor.set_arrow_style_index(style.arrow_style.index());
     editor.set_active_tool(0);
     editor.set_can_undo(false);
     editor.set_can_redo(false);
@@ -2267,24 +2407,12 @@ struct PickerUiState {
     pre_draft: Option<Arc<Frame>>,
 }
 
-/// 草稿预览泵：渲染线程可能慢于鼠标；在途时只保留最新任务，防止线程积压和旧帧抖动。
+/// 草稿预览快照；世代与在途调度由 `PreviewQueue` 管理。
 struct DraftPreviewJob {
     weak_overlay: slint::Weak<RegionOverlay>,
     frozen: Arc<Frame>,
     snapshot: DraftSnapshot,
-    request: u64,
 }
-
-#[derive(Default)]
-struct DraftPreviewQueue {
-    in_flight: bool,
-    pending: Option<DraftPreviewJob>,
-}
-
-static DRAFT_PREVIEW_QUEUE: Mutex<DraftPreviewQueue> = Mutex::new(DraftPreviewQueue {
-    in_flight: false,
-    pending: None,
-});
 
 fn hide_picker(overlay: &RegionOverlay, state: &Arc<Mutex<PickerUiState>>) {
     if let Ok(mut s) = state.lock() {
@@ -2617,11 +2745,29 @@ fn drag_region_toolbar(
     }
 }
 
-/// 区域编辑态的异步预览：一个渲染在途，拖动期间只保留最新请求；过期结果不发布。
+/// 区域编辑态的独占异步预览：提交、撤销、切工具、松手等使用，只发布当前世代结果。
 fn request_draft_preview(
     weak_overlay: slint::Weak<RegionOverlay>,
     draft: Arc<Mutex<Option<RegionDraft>>>,
-    epoch: Arc<capture_flow::Epoch>,
+    queue: Arc<Mutex<capture_flow::PreviewQueue<DraftPreviewJob>>>,
+) {
+    enqueue_draft_preview(weak_overlay, draft, queue, false);
+}
+
+/// 拖动中的实时预览：完成的帧立即发布，在途期间只把待处理替换为最新手势快照。
+fn request_live_draft_preview(
+    weak_overlay: slint::Weak<RegionOverlay>,
+    draft: Arc<Mutex<Option<RegionDraft>>>,
+    queue: Arc<Mutex<capture_flow::PreviewQueue<DraftPreviewJob>>>,
+) {
+    enqueue_draft_preview(weak_overlay, draft, queue, true);
+}
+
+fn enqueue_draft_preview(
+    weak_overlay: slint::Weak<RegionOverlay>,
+    draft: Arc<Mutex<Option<RegionDraft>>>,
+    queue: Arc<Mutex<capture_flow::PreviewQueue<DraftPreviewJob>>>,
+    live: bool,
 ) {
     let snapshot = {
         let Ok(guard) = draft.lock() else {
@@ -2638,52 +2784,53 @@ fn request_draft_preview(
         };
         (draft.frozen_arc(), draft.effective_snapshot())
     };
-    let job = DraftPreviewJob {
+    let payload = DraftPreviewJob {
         weak_overlay,
         frozen: snapshot.0,
         snapshot: snapshot.1,
-        request: epoch.begin(),
     };
-    let start = match DRAFT_PREVIEW_QUEUE.lock() {
-        Ok(mut queue) => {
-            if queue.in_flight {
-                queue.pending = Some(job);
-                None
+    let started = match queue.lock() {
+        Ok(mut scheduler) => {
+            if live {
+                scheduler.request_live(payload)
             } else {
-                queue.in_flight = true;
-                Some(job)
+                scheduler.request_exclusive(payload)
             }
         }
         Err(_) => None,
     };
-    if let Some(job) = start {
-        spawn_draft_preview(job, epoch);
+    if let Some(job) = started {
+        spawn_draft_preview(job, queue);
     }
 }
 
-fn spawn_draft_preview(job: DraftPreviewJob, epoch: Arc<capture_flow::Epoch>) {
+fn spawn_draft_preview(
+    job: capture_flow::PreviewJob<DraftPreviewJob>,
+    queue: Arc<Mutex<capture_flow::PreviewQueue<DraftPreviewJob>>>,
+) {
+    let generation = job.generation;
+    let DraftPreviewJob {
+        weak_overlay,
+        frozen,
+        snapshot,
+    } = job.payload;
     thread::spawn(move || {
-        let shown_region = job.snapshot.region;
-        let result =
-            annotate::render_in_region(&job.frozen, shown_region, &job.snapshot.annotations);
+        let shown_region = snapshot.region;
+        let result = annotate::render_in_region(&frozen, shown_region, &snapshot.annotations);
         let _ = slint::invoke_from_event_loop(move || {
-            if epoch.is_current(job.request)
-                && let Some(overlay) = job.weak_overlay.upgrade()
-            {
+            let (publish, next) = queue
+                .lock()
+                .map(|mut scheduler| scheduler.finish(generation))
+                .unwrap_or((false, None));
+            if publish && let Some(overlay) = weak_overlay.upgrade() {
                 match result {
                     Ok(frame) => publish_draft_preview(&overlay, &frame, shown_region),
                     Err(err) => overlay.set_draft_status(format!("{err}").into()),
                 }
                 overlay.set_preview_pending(false);
             }
-            let next = DRAFT_PREVIEW_QUEUE
-                .lock()
-                .ok()
-                .and_then(|mut queue| queue.pending.take());
             if let Some(next) = next {
-                spawn_draft_preview(next, epoch);
-            } else if let Ok(mut queue) = DRAFT_PREVIEW_QUEUE.lock() {
-                queue.in_flight = false;
+                spawn_draft_preview(next, Arc::clone(&queue));
             }
         });
     });
@@ -2725,7 +2872,7 @@ fn bind_region_editor(
     weak_app: slint::Weak<MainWindow>,
     latest: LatestFrame,
     draft: Arc<Mutex<Option<RegionDraft>>>,
-    preview_epoch: Arc<capture_flow::Epoch>,
+    preview_queue: Arc<Mutex<capture_flow::PreviewQueue<DraftPreviewJob>>>,
     output_epoch: Arc<capture_flow::Epoch>,
     settings: Arc<Mutex<Settings>>,
     frozen_source: Arc<Mutex<Option<Frame>>>,
@@ -2869,7 +3016,7 @@ fn bind_region_editor(
         });
         let weak = overlay.as_weak();
         let draft_ui = Arc::clone(&draft);
-        let epoch = Arc::clone(&preview_epoch);
+        let epoch = Arc::clone(&preview_queue);
         let frozen_ui = Arc::clone(&frozen_source);
         let state = Arc::clone(&picker_state);
         overlay.on_resize_dragged(move |x, y| {
@@ -2908,7 +3055,7 @@ fn bind_region_editor(
         });
         let weak = overlay.as_weak();
         let draft_ui = Arc::clone(&draft);
-        let epoch = Arc::clone(&preview_epoch);
+        let epoch = Arc::clone(&preview_queue);
         let frozen_ui = Arc::clone(&frozen_source);
         let state = Arc::clone(&picker_state);
         overlay.on_resize_released(move |x, y| {
@@ -2945,7 +3092,7 @@ fn bind_region_editor(
         });
         let weak = overlay.as_weak();
         let draft_ui = Arc::clone(&draft);
-        let epoch = Arc::clone(&preview_epoch);
+        let epoch = Arc::clone(&preview_queue);
         let state = Arc::clone(&picker_state);
         overlay.on_resize_cancelled(move || {
             let Some(overlay) = weak.upgrade() else {
@@ -3014,7 +3161,7 @@ fn bind_region_editor(
         });
         let weak = overlay.as_weak();
         let draft_ui = Arc::clone(&draft);
-        let epoch = Arc::clone(&preview_epoch);
+        let epoch = Arc::clone(&preview_queue);
         let frozen_ui = Arc::clone(&frozen_source);
         let state = Arc::clone(&picker_state);
         overlay.on_region_move_dragged(move |x, y| {
@@ -3047,7 +3194,7 @@ fn bind_region_editor(
         });
         let weak = overlay.as_weak();
         let draft_ui = Arc::clone(&draft);
-        let epoch = Arc::clone(&preview_epoch);
+        let epoch = Arc::clone(&preview_queue);
         let frozen_ui = Arc::clone(&frozen_source);
         let state = Arc::clone(&picker_state);
         overlay.on_region_move_released(move |x, y| {
@@ -3083,7 +3230,7 @@ fn bind_region_editor(
         });
         let weak = overlay.as_weak();
         let draft_ui = Arc::clone(&draft);
-        let epoch = Arc::clone(&preview_epoch);
+        let epoch = Arc::clone(&preview_queue);
         let state = Arc::clone(&picker_state);
         overlay.on_region_move_cancelled(move || {
             let Some(overlay) = weak.upgrade() else {
@@ -3207,6 +3354,7 @@ fn bind_region_editor(
     {
         let weak_overlay = overlay.as_weak();
         let draft_ui = Arc::clone(&draft);
+        let preview_epoch_ui = Arc::clone(&preview_queue);
         overlay.on_annotation_tool_changed(move |index| {
             let Some(overlay) = weak_overlay.upgrade() else {
                 return;
@@ -3215,37 +3363,62 @@ fn bind_region_editor(
                 return;
             }
             if index == REGION_MOVE_TOOL {
-                let Ok(mut guard) = draft_ui.lock() else {
-                    return;
+                let had_preview = {
+                    let Ok(mut guard) = draft_ui.lock() else {
+                        return;
+                    };
+                    let Some(draft) = guard.as_mut() else {
+                        return;
+                    };
+                    let had_preview = draft.session().drag_preview().is_some();
+                    draft.clear_selection();
+                    draft.set_text_anchor(None);
+                    had_preview
                 };
-                let Some(draft) = guard.as_mut() else {
-                    return;
-                };
-                draft.clear_selection();
-                draft.set_text_anchor(None);
                 overlay.set_active_tool(index);
                 overlay.set_preview_pending(false);
                 clear_draft_selection(&overlay);
                 overlay.set_has_text_anchor(false);
                 overlay.set_text_input("".into());
                 overlay.set_draft_status("当前工具：移动选区，在选区内按住拖动".into());
+                if had_preview {
+                    request_draft_preview(
+                        weak_overlay.clone(),
+                        Arc::clone(&draft_ui),
+                        Arc::clone(&preview_epoch_ui),
+                    );
+                }
                 return;
             }
             let Some(tool) = annotate::ToolKind::from_index(index) else {
                 return;
             };
-            if let Ok(mut guard) = draft_ui.lock()
-                && let Some(draft) = guard.as_mut()
-            {
+            let had_preview = {
+                let Ok(mut guard) = draft_ui.lock() else {
+                    return;
+                };
+                let Some(draft) = guard.as_mut() else {
+                    return;
+                };
+                let had_preview = draft.session().drag_preview().is_some();
                 draft.set_tool(tool);
-                overlay.set_active_tool(index);
-                overlay.set_preview_pending(false);
-                clear_draft_selection(&overlay);
-                if tool != annotate::ToolKind::Text {
-                    overlay.set_has_text_anchor(false);
-                    overlay.set_text_input("".into());
-                }
-                overlay.set_draft_status(format!("当前工具：{}", tool.name()).into());
+                had_preview
+            };
+            overlay.set_active_tool(index);
+            overlay.set_preview_pending(false);
+            clear_draft_selection(&overlay);
+            if tool != annotate::ToolKind::Text {
+                overlay.set_has_text_anchor(false);
+                overlay.set_text_input("".into());
+            }
+            overlay.set_draft_status(format!("当前工具：{}", tool.name()).into());
+            if had_preview {
+                // 拖动中途切换工具：丢弃未提交的压暗预览，重绘已提交内容。
+                request_draft_preview(
+                    weak_overlay.clone(),
+                    Arc::clone(&draft_ui),
+                    Arc::clone(&preview_epoch_ui),
+                );
             }
         });
     }
@@ -3290,7 +3463,77 @@ fn bind_region_editor(
     {
         let weak_overlay = overlay.as_weak();
         let draft_ui = Arc::clone(&draft);
-        let epoch = Arc::clone(&preview_epoch);
+        overlay.on_annotation_arrow_style_changed(move |index| {
+            let Some(arrow_style) = annotate::ArrowStyle::from_index(index) else {
+                return;
+            };
+            let Some(overlay) = weak_overlay.upgrade() else {
+                return;
+            };
+            if let Ok(mut guard) = draft_ui.lock()
+                && let Some(draft) = guard.as_mut()
+            {
+                draft.set_arrow_style(arrow_style);
+                overlay.set_arrow_style_index(index);
+            }
+        });
+    }
+    // ---- 聚光灯拖动中预览：与独立标注窗口共用会话候选和正式渲染，松手才记历史 ----
+    {
+        let weak_overlay = overlay.as_weak();
+        let draft_ui = Arc::clone(&draft);
+        let epoch = Arc::clone(&preview_queue);
+        overlay.on_annotation_drag_updated(move |x1, y1, x2, y2, view_w, view_h| {
+            let Some(overlay) = weak_overlay.upgrade() else {
+                return;
+            };
+            let scale = overlay.window().scale_factor();
+            let view_size = (view_w, view_h);
+            let changed = {
+                let Ok(mut guard) = draft_ui.lock() else {
+                    return;
+                };
+                let Some(draft) = guard.as_mut() else {
+                    return;
+                };
+                if draft.is_adjusting_geometry() {
+                    draft.clear_drag_preview();
+                    false
+                } else {
+                    let image_size = draft.session().base_size();
+                    match annotate::view_to_image((x1, y1), view_size, scale, image_size) {
+                        Some(start) => {
+                            let end = annotate::view_to_image_clamped(
+                                (x2, y2),
+                                view_size,
+                                scale,
+                                image_size,
+                            )
+                            .unwrap_or(start);
+                            draft.set_drag_preview(start, end)
+                        }
+                        None => {
+                            let had_preview = draft.session().drag_preview().is_some();
+                            draft.clear_drag_preview();
+                            had_preview
+                        }
+                    }
+                }
+            };
+            if changed {
+                // 拖动中每个完成帧都及时显示，只把尚未开始渲染的旧手势替换为最新。
+                request_live_draft_preview(
+                    weak_overlay.clone(),
+                    Arc::clone(&draft_ui),
+                    Arc::clone(&epoch),
+                );
+            }
+        });
+    }
+    {
+        let weak_overlay = overlay.as_weak();
+        let draft_ui = Arc::clone(&draft);
+        let epoch = Arc::clone(&preview_queue);
         overlay.on_annotation_drag_finished(move |x1, y1, x2, y2, view_w, view_h| {
             let Some(overlay) = weak_overlay.upgrade() else {
                 return;
@@ -3309,24 +3552,38 @@ fn bind_region_editor(
                 let Some(start) =
                     annotate::view_to_image((x1, y1), (view_w, view_h), scale, image_size)
                 else {
-                    overlay.set_preview_pending(false);
+                    draft.clear_drag_preview();
                     overlay.set_draft_status("请在截图范围内开始拖动".into());
+                    drop(guard);
+                    request_draft_preview(
+                        weak_overlay.clone(),
+                        Arc::clone(&draft_ui),
+                        Arc::clone(&epoch),
+                    );
                     return;
                 };
                 let end =
                     annotate::view_to_image_clamped((x2, y2), (view_w, view_h), scale, image_size)
                         .unwrap_or(start);
                 if draft.is_adjusting_geometry() {
+                    draft.clear_drag_preview();
                     overlay.set_preview_pending(false);
                     return;
                 }
-                if !draft.add_drag(start, end) {
-                    overlay.set_preview_pending(false);
-                    overlay.set_draft_status("拖动范围太小，未添加标注".into());
-                    return;
-                }
+                let added = draft.add_drag(start, end);
                 overlay.set_can_undo(draft.can_undo());
                 overlay.set_can_redo(draft.can_redo());
+                if !added {
+                    drop(guard);
+                    overlay.set_draft_status("拖动范围太小，未添加标注".into());
+                    // 松手前可能已经压暗；丢弃候选后重绘已提交内容，避免残留。
+                    request_draft_preview(
+                        weak_overlay.clone(),
+                        Arc::clone(&draft_ui),
+                        Arc::clone(&epoch),
+                    );
+                    return;
+                }
                 true
             };
             if added {
@@ -3404,7 +3661,7 @@ fn bind_region_editor(
         let weak_overlay = overlay.as_weak();
         let raw_points = Rc::clone(&overlay_freehand_points);
         let draft_ui = Arc::clone(&draft);
-        let epoch = Arc::clone(&preview_epoch);
+        let epoch = Arc::clone(&preview_queue);
         overlay.on_annotation_freehand_finished(move |x, y, view_w, view_h| {
             let Some(overlay) = weak_overlay.upgrade() else {
                 raw_points.borrow_mut().clear();
@@ -3493,7 +3750,7 @@ fn bind_region_editor(
     {
         let weak_overlay = overlay.as_weak();
         let draft_ui = Arc::clone(&draft);
-        let epoch = Arc::clone(&preview_epoch);
+        let epoch = Arc::clone(&preview_queue);
         overlay.on_annotation_text_submitted(move |text| {
             let Some(overlay) = weak_overlay.upgrade() else {
                 return;
@@ -3554,7 +3811,7 @@ fn bind_region_editor(
     for is_undo in [true, false] {
         let weak_overlay = overlay.as_weak();
         let draft_ui = Arc::clone(&draft);
-        let epoch = Arc::clone(&preview_epoch);
+        let epoch = Arc::clone(&preview_queue);
         let handler = move || {
             let Some(overlay) = weak_overlay.upgrade() else {
                 return;
@@ -3600,7 +3857,7 @@ fn bind_region_editor(
     {
         let weak_overlay = overlay.as_weak();
         let draft_ui = Arc::clone(&draft);
-        let epoch = Arc::clone(&preview_epoch);
+        let epoch = Arc::clone(&preview_queue);
         overlay.on_annotation_number_chosen(move |x, y, view_w, view_h| {
             let Some(overlay) = weak_overlay.upgrade() else {
                 return;
@@ -3682,7 +3939,7 @@ fn bind_region_editor(
     {
         let weak_overlay = overlay.as_weak();
         let draft_ui = Arc::clone(&draft);
-        let epoch = Arc::clone(&preview_epoch);
+        let epoch = Arc::clone(&preview_queue);
         overlay.on_annotation_delete_selected(move || {
             let Some(overlay) = weak_overlay.upgrade() else {
                 return;

@@ -1,6 +1,7 @@
 // 标注：独立数据模型、工具注册表与 CPU 光栅化渲染（ADR-0005/0006）。
 // 不依赖 Slint 类型，预览与导出共用 render()。
 
+pub mod arrow;
 pub mod effects;
 pub mod freehand;
 pub mod geometry;
@@ -9,6 +10,7 @@ pub mod render;
 pub mod text;
 pub mod tools;
 
+pub use arrow::ArrowStyle;
 pub use geometry::{clamp_point, normalize_drag, view_to_image, view_to_image_clamped};
 pub use model::{
     Annotation, AnnotationModel, AnnotationStyle, COLOR_NAMES, COLOR_PALETTE, Color, Point,

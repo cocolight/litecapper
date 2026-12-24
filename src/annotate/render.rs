@@ -9,6 +9,7 @@ use tiny_skia::{
 use crate::annotate::AnnotateError;
 use crate::capture::Frame;
 
+use super::arrow::{self, ArrowGeometry, ArrowHead, ArrowStyle, TaperGeometry};
 use super::effects;
 use super::model::{Annotation, Color, Point};
 use super::text::{draw_text, draw_text_centered};
@@ -57,7 +58,8 @@ pub fn render(base: &Frame, annotations: &[Annotation]) -> Result<Frame, Annotat
                 to,
                 color,
                 stroke_width,
-            } => draw_arrow(&mut pixmap, *from, *to, *color, *stroke_width),
+                arrow_style,
+            } => draw_arrow(&mut pixmap, *from, *to, *color, *stroke_width, *arrow_style),
             Annotation::Text {
                 x,
                 y,
@@ -79,6 +81,13 @@ pub fn render(base: &Frame, annotations: &[Annotation]) -> Result<Frame, Annotat
                 height,
                 radius,
             } => effects::apply_blur(&mut pixmap, *x, *y, *width, *height, *radius),
+            Annotation::Spotlight {
+                x,
+                y,
+                width,
+                height,
+                dim,
+            } => effects::apply_spotlight(&mut pixmap, *x, *y, *width, *height, *dim),
             Annotation::Number {
                 x,
                 y,
@@ -118,49 +127,62 @@ pub fn render_in_region(
 fn pixmap_from_frame(frame: &Frame) -> Result<Pixmap, AnnotateError> {
     let size = IntSize::from_wh(frame.width, frame.height)
         .ok_or_else(|| AnnotateError::RenderFailed("底图尺寸无效".to_string()))?;
-    // tiny-skia 使用预乘 alpha；截图底图通常 alpha=255，整像素直通拷贝即可。
-    let mut data = Vec::with_capacity(frame.rgba.len());
-    for pixel in frame.rgba.as_chunks::<4>().0 {
-        if pixel[3] == 255 {
-            data.extend_from_slice(pixel);
-        } else {
-            let a = u32::from(pixel[3]);
-            data.extend_from_slice(&[
-                (u32::from(pixel[0]) * a / 255) as u8,
-                (u32::from(pixel[1]) * a / 255) as u8,
-                (u32::from(pixel[2]) * a / 255) as u8,
-                pixel[3],
-            ]);
+    // tiny-skia 使用预乘 alpha；截图底图通常完全不透明，RGBA 本来就是预乘值，整块内存直拷。
+    let pixels = frame.rgba.as_chunks::<4>().0;
+    let data = if pixels.iter().all(|pixel| pixel[3] == 255) {
+        frame.rgba.clone()
+    } else {
+        let mut data = Vec::with_capacity(frame.rgba.len());
+        for pixel in pixels {
+            if pixel[3] == 255 {
+                data.extend_from_slice(pixel);
+            } else {
+                let a = u32::from(pixel[3]);
+                data.extend_from_slice(&[
+                    (u32::from(pixel[0]) * a / 255) as u8,
+                    (u32::from(pixel[1]) * a / 255) as u8,
+                    (u32::from(pixel[2]) * a / 255) as u8,
+                    pixel[3],
+                ]);
+            }
         }
-    }
+        data
+    };
     Pixmap::from_vec(data, size)
         .ok_or_else(|| AnnotateError::RenderFailed("创建画布失败".to_string()))
 }
 
 fn frame_from_pixmap(base: &Frame, pixmap: &Pixmap) -> Result<Frame, AnnotateError> {
-    let mut rgba = Vec::with_capacity(base.rgba.len());
-    for pixel in pixmap.data().as_chunks::<4>().0 {
-        let alpha = pixel[3];
-        if alpha == 255 {
-            rgba.extend_from_slice(pixel);
-        } else if alpha == 0 {
-            rgba.extend_from_slice(&[0, 0, 0, 0]);
-        } else {
-            let a = u32::from(alpha);
-            let unpremultiply = |channel: u8| -> u8 {
-                (u32::from(channel) * 255)
-                    .checked_div(a)
-                    .unwrap_or(0)
-                    .min(255) as u8
-            };
-            rgba.extend_from_slice(&[
-                unpremultiply(pixel[0]),
-                unpremultiply(pixel[1]),
-                unpremultiply(pixel[2]),
-                alpha,
-            ]);
+    let raw = pixmap.data();
+    // 全不透明时反预乘是恒等变换；整块复制，省掉逐像素分支与追加写入。
+    let rgba = if raw.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255) {
+        raw.to_vec()
+    } else {
+        let mut rgba = Vec::with_capacity(base.rgba.len());
+        for pixel in raw.as_chunks::<4>().0 {
+            let alpha = pixel[3];
+            if alpha == 255 {
+                rgba.extend_from_slice(pixel);
+            } else if alpha == 0 {
+                rgba.extend_from_slice(&[0, 0, 0, 0]);
+            } else {
+                let a = u32::from(alpha);
+                let unpremultiply = |channel: u8| -> u8 {
+                    (u32::from(channel) * 255)
+                        .checked_div(a)
+                        .unwrap_or(0)
+                        .min(255) as u8
+                };
+                rgba.extend_from_slice(&[
+                    unpremultiply(pixel[0]),
+                    unpremultiply(pixel[1]),
+                    unpremultiply(pixel[2]),
+                    alpha,
+                ]);
+            }
         }
-    }
+        rgba
+    };
     Ok(Frame {
         width: base.width,
         height: base.height,
@@ -376,47 +398,113 @@ fn draw_freehand(pixmap: &mut Pixmap, points: &[Point], color: Color, stroke_wid
     );
 }
 
-fn draw_arrow(pixmap: &mut Pixmap, from: Point, to: Point, color: Color, stroke_width: f32) {
-    let dx = to.x - from.x;
-    let dy = to.y - from.y;
-    let length = (dx * dx + dy * dy).sqrt();
-    if length < 1.0 {
+fn draw_arrow(
+    pixmap: &mut Pixmap,
+    from: Point,
+    to: Point,
+    color: Color,
+    stroke_width: f32,
+    arrow_style: ArrowStyle,
+) {
+    let Some(geometry) = arrow::geometry(from, to, stroke_width, arrow_style) else {
+        return;
+    };
+    if let Some(taper) = geometry.taper {
+        draw_tapered_arrow(pixmap, &geometry, &taper, color);
         return;
     }
-    let dir = (dx / length, dy / length);
-    let head_len = (stroke_width * 4.0).max(14.0).min(length * 0.6);
-    let head_half = head_len * 0.5;
-
-    // 线段终点收在箭头底边中点，避免线头从箭头尖露出。
-    let base_x = to.x - dir.0 * head_len;
-    let base_y = to.y - dir.1 * head_len;
-    let mut line = PathBuilder::new();
-    line.move_to(from.x, from.y);
-    line.line_to(base_x + dir.0 * 1.0, base_y + dir.1 * 1.0);
-    if let Some(path) = line.finish() {
-        pixmap.stroke_path(
-            &path,
-            &stroke_paint(color),
-            &stroke_style(stroke_width),
-            Transform::identity(),
-            None,
-        );
+    draw_arrow_shaft(pixmap, &geometry, color);
+    if arrow_style.is_open() {
+        draw_open_head(pixmap, geometry.end_head, color, stroke_width);
+        if let Some(start) = geometry.start_head {
+            draw_open_head(pixmap, start, color, stroke_width);
+        }
+    } else {
+        draw_solid_head(pixmap, geometry.end_head, color);
+        if let Some(start) = geometry.start_head {
+            draw_solid_head(pixmap, start, color);
+        }
     }
+}
 
-    // 实心三角形箭头头部。
-    let perp = (-dir.1, dir.0);
-    let left = (base_x + perp.0 * head_half, base_y + perp.1 * head_half);
-    let right = (base_x - perp.0 * head_half, base_y - perp.1 * head_half);
-    let mut head = PathBuilder::new();
-    head.move_to(to.x, to.y);
-    head.line_to(left.0, left.1);
-    head.line_to(right.0, right.1);
-    head.close();
-    if let Some(path) = head.finish() {
+// 渐粗实心：尾端、楔形底边、实心头倒钩和尖端组成一个填充多边形，一次填充避免接缝。
+fn draw_tapered_arrow(
+    pixmap: &mut Pixmap,
+    geometry: &ArrowGeometry,
+    taper: &TaperGeometry,
+    color: Color,
+) {
+    let head = geometry.end_head;
+    let mut builder = PathBuilder::new();
+    builder.move_to(taper.tail.x, taper.tail.y);
+    builder.line_to(taper.plus_base.x, taper.plus_base.y);
+    builder.line_to(head.left.x, head.left.y);
+    builder.line_to(head.tip.x, head.tip.y);
+    builder.line_to(head.right.x, head.right.y);
+    builder.line_to(taper.minus_base.x, taper.minus_base.y);
+    builder.close();
+    if let Some(path) = builder.finish() {
         pixmap.fill_path(
             &path,
             &fill_paint(color),
             FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+}
+
+fn draw_arrow_shaft(pixmap: &mut Pixmap, geometry: &ArrowGeometry, color: Color) {
+    let mut line = PathBuilder::new();
+    line.move_to(geometry.shaft_start.x, geometry.shaft_start.y);
+    line.line_to(geometry.shaft_end.x, geometry.shaft_end.y);
+    if let Some(path) = line.finish() {
+        pixmap.stroke_path(
+            &path,
+            &stroke_paint(color),
+            &stroke_style(geometry.stroke_width),
+            Transform::identity(),
+            None,
+        );
+    }
+}
+
+// 实心线头：填充以尖端和两个倒钩为顶点的三角形。
+fn draw_solid_head(pixmap: &mut Pixmap, head: ArrowHead, color: Color) {
+    let mut builder = PathBuilder::new();
+    builder.move_to(head.tip.x, head.tip.y);
+    builder.line_to(head.left.x, head.left.y);
+    builder.line_to(head.right.x, head.right.y);
+    builder.close();
+    if let Some(path) = builder.finish() {
+        pixmap.fill_path(
+            &path,
+            &fill_paint(color),
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+}
+
+// 开口线头：只描边倒钩、尖端、倒钩，不填充，也不画底边。
+fn draw_open_head(pixmap: &mut Pixmap, head: ArrowHead, color: Color, stroke_width: f32) {
+    let mut builder = PathBuilder::new();
+    builder.move_to(head.left.x, head.left.y);
+    builder.line_to(head.tip.x, head.tip.y);
+    builder.line_to(head.right.x, head.right.y);
+    if let Some(path) = builder.finish() {
+        let style = Stroke {
+            width: stroke_width,
+            line_cap: LineCap::Butt,
+            line_join: LineJoin::Miter,
+            miter_limit: 4.0,
+            ..Stroke::default()
+        };
+        pixmap.stroke_path(
+            &path,
+            &stroke_paint(color),
+            &style,
             Transform::identity(),
             None,
         );

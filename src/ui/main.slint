@@ -684,6 +684,40 @@ component GlyphIcon inherits Rectangle {
         border-color: root.tint;
     }
 
+    // 聚光灯：中心高亮矩形，四角向外发出短射线。
+    Rectangle {
+        visible: root.kind == "spotlight";
+        x: 5px;
+        y: 5px;
+        width: 8px;
+        height: 8px;
+        border-radius: 2px;
+        border-width: 2px;
+        border-color: root.tint;
+    }
+    Path {
+        visible: root.kind == "spotlight";
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fit: ImageFit.fill;
+        stroke: root.tint;
+        stroke-width: 2px;
+        MoveTo { x: 3; y: 3; }
+        LineTo { x: 6; y: 6; }
+        MoveTo { x: 21; y: 3; }
+        LineTo { x: 18; y: 6; }
+        MoveTo { x: 3; y: 21; }
+        LineTo { x: 6; y: 18; }
+        MoveTo { x: 21; y: 21; }
+        LineTo { x: 18; y: 18; }
+    }
+
     Path {
         visible: root.kind == "undo" || root.kind == "redo";
         x: 0;
@@ -1003,6 +1037,251 @@ component SizeChoice inherits Rectangle {
     }
 }
 
+// 五种箭头线头的分段选择：短标签放进紧凑工具栏，完整名称放在悬停提示。
+component ArrowStyleChoice inherits Rectangle {
+    in property <string> label;
+    in property <string> tooltip;
+    in property <bool> selected: false;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 33px;
+    height: 26px;
+    border-radius: 6px;
+    background: root.selected ? #2563eb : area.has-hover && root.enabled ? #343b4a : transparent;
+
+    Text {
+        text: root.label;
+        color: root.enabled ? (root.selected ? #ffffff : #d5dbe6) : #667085;
+        font-size: 12px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: parent.width;
+        height: parent.height;
+    }
+    area := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+    Tooltip { text: @markdown("\{root.tooltip}"); }
+}
+
+// 悬浮工作台与独立标注窗口共用的箭头实时预览。
+// 公式与 annotate/arrow.rs 一致：物理像素描边和视图缩放先换算成画布逻辑像素，
+// 单向头长上限 0.6L、双向 0.45L；实心填充三角形，开口只描边倒钩到尖端的折线。
+component ArrowPreview inherits Rectangle {
+    background: transparent;
+    in property <float> start-x: 0;
+    in property <float> start-y: 0;
+    in property <float> end-x: 0;
+    in property <float> end-y: 0;
+    // 物理像素描边宽与底图像素到画布逻辑像素的比例。
+    in property <float> stroke-width: 4;
+    in property <float> view-scale: 1;
+    in property <color> tint: #ff3b30;
+    in property <int> style-index: 0;
+
+    pure function is-double() -> bool {
+        root.style-index == 1 || root.style-index == 3
+    }
+
+    pure function is-open() -> bool {
+        root.style-index == 2 || root.style-index == 3
+    }
+
+    pure function is-tapered() -> bool {
+        root.style-index == 4
+    }
+
+    pure function length() -> float {
+        let dx = root.end-x - root.start-x;
+        let dy = root.end-y - root.start-y;
+        sqrt(dx * dx + dy * dy)
+    }
+
+    pure function dir-x() -> float {
+        let len = root.length();
+        len > 0.001 ? (root.end-x - root.start-x) / len : 0
+    }
+
+    pure function dir-y() -> float {
+        let len = root.length();
+        len > 0.001 ? (root.end-y - root.start-y) / len : 0
+    }
+
+    pure function stroke-px() -> float {
+        root.stroke-width * root.view-scale
+    }
+
+    // 开口头比实心头更长、倒钩更开，和 annotate/arrow.rs 的开口公式一一对应。
+    pure function head-length() -> float {
+        let stroke-head = root.is-open()
+            ? (root.stroke-width * 5 > 20 ? root.stroke-width * 5 : 20)
+            : (root.stroke-width * 4 > 14 ? root.stroke-width * 4 : 14);
+        let nominal = stroke-head * root.view-scale;
+        let factor = root.is-double() ? 0.45 : 0.6;
+        let limit = root.length() * factor;
+        limit < nominal ? limit : nominal
+    }
+
+    pure function spread() -> float {
+        root.is-open() ? 0.55 : 0.5
+    }
+
+    pure function end-base-x() -> float {
+        root.end-x - root.dir-x() * root.head-length()
+    }
+
+    pure function end-base-y() -> float {
+        root.end-y - root.dir-y() * root.head-length()
+    }
+
+    pure function end-left-x() -> float {
+        root.end-base-x() - root.dir-y() * root.head-length() * root.spread()
+    }
+
+    pure function end-left-y() -> float {
+        root.end-base-y() + root.dir-x() * root.head-length() * root.spread()
+    }
+
+    pure function end-right-x() -> float {
+        root.end-base-x() + root.dir-y() * root.head-length() * root.spread()
+    }
+
+    pure function end-right-y() -> float {
+        root.end-base-y() - root.dir-x() * root.head-length() * root.spread()
+    }
+
+    pure function start-base-x() -> float {
+        root.start-x + root.dir-x() * root.head-length()
+    }
+
+    pure function start-base-y() -> float {
+        root.start-y + root.dir-y() * root.head-length()
+    }
+
+    pure function start-left-x() -> float {
+        root.start-base-x() - root.dir-y() * root.head-length() * root.spread()
+    }
+
+    pure function start-left-y() -> float {
+        root.start-base-y() + root.dir-x() * root.head-length() * root.spread()
+    }
+
+    pure function start-right-x() -> float {
+        root.start-base-x() + root.dir-y() * root.head-length() * root.spread()
+    }
+
+    pure function start-right-y() -> float {
+        root.start-base-y() - root.dir-x() * root.head-length() * root.spread()
+    }
+
+    // 渐粗楔形在头底边的半宽等于一个物理描边宽换算后的逻辑像素。
+    pure function taper-half() -> float {
+        root.stroke-px()
+    }
+
+    pure function taper-plus-x() -> float {
+        root.end-base-x() - root.dir-y() * root.taper-half()
+    }
+
+    pure function taper-plus-y() -> float {
+        root.end-base-y() + root.dir-x() * root.taper-half()
+    }
+
+    pure function taper-minus-x() -> float {
+        root.end-base-x() + root.dir-y() * root.taper-half()
+    }
+
+    pure function taper-minus-y() -> float {
+        root.end-base-y() - root.dir-x() * root.taper-half()
+    }
+
+    pure function shaft-start-x() -> float {
+        root.is-open() ? root.start-x : root.is-double() ? root.start-base-x() - root.dir-x() * root.overlap() : root.start-x
+    }
+
+    pure function shaft-start-y() -> float {
+        root.is-open() ? root.start-y : root.is-double() ? root.start-base-y() - root.dir-y() * root.overlap() : root.start-y
+    }
+
+    pure function shaft-end-x() -> float {
+        root.is-open() ? root.end-x : root.is-double() ? root.end-base-x() + root.dir-x() * root.overlap() : root.end-base-x() + root.dir-x() * root.view-scale
+    }
+
+    pure function shaft-end-y() -> float {
+        root.is-open() ? root.end-y : root.is-double() ? root.end-base-y() + root.dir-y() * root.overlap() : root.end-base-y() + root.dir-y() * root.view-scale
+    }
+
+    // 双向实心轴段伸入填充头 1 物理像素，头很短时不超过头长。
+    pure function overlap() -> float {
+        root.head-length() < root.view-scale ? root.head-length() : root.view-scale
+    }
+
+    Path {
+        x: 0; y: 0; width: parent.width; height: parent.height;
+        viewbox-x: 0; viewbox-y: 0; viewbox-width: parent.width / 1px; viewbox-height: parent.height / 1px;
+        fit: ImageFit.fill;
+        visible: !root.is-tapered();
+        stroke: root.tint;
+        stroke-width: root.stroke-px() * 1px;
+        MoveTo { x: root.shaft-start-x(); y: root.shaft-start-y(); }
+        LineTo { x: root.shaft-end-x(); y: root.shaft-end-y(); }
+    }
+    if root.is-tapered() : Path {
+        x: 0; y: 0; width: parent.width; height: parent.height;
+        viewbox-x: 0; viewbox-y: 0; viewbox-width: parent.width / 1px; viewbox-height: parent.height / 1px;
+        fit: ImageFit.fill;
+        fill: root.tint;
+        MoveTo { x: root.start-x; y: root.start-y; }
+        LineTo { x: root.taper-plus-x(); y: root.taper-plus-y(); }
+        LineTo { x: root.end-left-x(); y: root.end-left-y(); }
+        LineTo { x: root.end-x; y: root.end-y; }
+        LineTo { x: root.end-right-x(); y: root.end-right-y(); }
+        LineTo { x: root.taper-minus-x(); y: root.taper-minus-y(); }
+        Close { }
+    }
+    if !root.is-open() && !root.is-tapered() : Path {
+        x: 0; y: 0; width: parent.width; height: parent.height;
+        viewbox-x: 0; viewbox-y: 0; viewbox-width: parent.width / 1px; viewbox-height: parent.height / 1px;
+        fit: ImageFit.fill;
+        fill: root.tint;
+        MoveTo { x: root.end-x; y: root.end-y; }
+        LineTo { x: root.end-left-x(); y: root.end-left-y(); }
+        LineTo { x: root.end-right-x(); y: root.end-right-y(); }
+        Close { }
+    }
+    if !root.is-open() && root.is-double() : Path {
+        x: 0; y: 0; width: parent.width; height: parent.height;
+        viewbox-x: 0; viewbox-y: 0; viewbox-width: parent.width / 1px; viewbox-height: parent.height / 1px;
+        fit: ImageFit.fill;
+        fill: root.tint;
+        MoveTo { x: root.start-x; y: root.start-y; }
+        LineTo { x: root.start-left-x(); y: root.start-left-y(); }
+        LineTo { x: root.start-right-x(); y: root.start-right-y(); }
+        Close { }
+    }
+    if root.is-open() : Path {
+        x: 0; y: 0; width: parent.width; height: parent.height;
+        viewbox-x: 0; viewbox-y: 0; viewbox-width: parent.width / 1px; viewbox-height: parent.height / 1px;
+        fit: ImageFit.fill;
+        stroke: root.tint;
+        stroke-width: root.stroke-px() * 1px;
+        MoveTo { x: root.end-left-x(); y: root.end-left-y(); }
+        LineTo { x: root.end-x; y: root.end-y; }
+        LineTo { x: root.end-right-x(); y: root.end-right-y(); }
+    }
+    if root.is-open() && root.is-double() : Path {
+        x: 0; y: 0; width: parent.width; height: parent.height;
+        viewbox-x: 0; viewbox-y: 0; viewbox-width: parent.width / 1px; viewbox-height: parent.height / 1px;
+        fit: ImageFit.fill;
+        stroke: root.tint;
+        stroke-width: root.stroke-px() * 1px;
+        MoveTo { x: root.start-left-x(); y: root.start-left-y(); }
+        LineTo { x: root.start-x; y: root.start-y; }
+        LineTo { x: root.start-right-x(); y: root.start-right-y(); }
+    }
+}
+
 component AnnotationToolbar inherits Rectangle {
     in property <int> active-tool: 0;
     in property <bool> show-move-tool: false;
@@ -1010,6 +1289,7 @@ component AnnotationToolbar inherits Rectangle {
     in property <int> color-index: 0;
     in property <[PaletteSwatch]> palette;
     in property <int> size-index: 1;
+    in property <int> arrow-style-index: 0;
     in property <bool> can-undo: false;
     in property <bool> can-redo: false;
     in property <bool> has-selection: false;
@@ -1019,6 +1299,7 @@ component AnnotationToolbar inherits Rectangle {
     callback tool-changed(int);
     callback color-changed(int);
     callback size-changed(int);
+    callback arrow-style-changed(int);
     callback delete-selected();
     callback undo();
     callback redo();
@@ -1038,14 +1319,14 @@ component AnnotationToolbar inherits Rectangle {
     border-color: #414958;
     clip: root.floating;
     pure function color-applies() -> bool {
-        root.active-tool != 3 && root.active-tool != 4 && root.active-tool != 6 && root.active-tool != 7
+        root.active-tool != 3 && root.active-tool != 4 && root.active-tool != 6 && root.active-tool != 7 && root.active-tool != 11
     }
 
     pure function size-label(index: int) -> string {
         if (root.active-tool == 2 || root.active-tool == 5) {
             return index == 0 ? "小" : index == 1 ? "中" : "大";
         }
-        if (root.active-tool == 3 || root.active-tool == 4) {
+        if (root.active-tool == 3 || root.active-tool == 4 || root.active-tool == 11) {
             return index == 0 ? "弱" : index == 1 ? "中" : "强";
         }
         return index == 0 ? "细" : index == 1 ? "中" : "粗";
@@ -1054,7 +1335,7 @@ component AnnotationToolbar inherits Rectangle {
     pure function size-title() -> string {
         if (root.active-tool == 2) { return "字号"; }
         if (root.active-tool == 5) { return "大小"; }
-        if (root.active-tool == 3 || root.active-tool == 4) { return "强度"; }
+        if (root.active-tool == 3 || root.active-tool == 4 || root.active-tool == 11) { return "强度"; }
         return "粗细";
     }
 
@@ -1075,7 +1356,7 @@ component AnnotationToolbar inherits Rectangle {
                 padding-right: 12px;
                 padding-top: 8px;
                 padding-bottom: 8px;
-                spacing: 4px;
+                spacing: 2px;
 
                 if root.show-move-tool : IconToolButton {
                     glyph: "move-region";
@@ -1157,6 +1438,13 @@ component AnnotationToolbar inherits Rectangle {
                     enabled: !root.text-editing;
                     active: root.active-tool == 4;
                     clicked => { root.tool-changed(4); }
+                }
+                IconToolButton {
+                    glyph: "spotlight";
+                    tooltip: "聚光灯 (S)";
+                    enabled: !root.text-editing;
+                    active: root.active-tool == 11;
+                    clicked => { root.tool-changed(11); }
                 }
                 ToolDivider { }
                 IconToolButton {
@@ -1268,6 +1556,22 @@ component AnnotationToolbar inherits Rectangle {
                     SizeChoice { label: root.size-label(0); enabled: !root.text-editing; selected: root.size-index == 0; clicked => { root.size-changed(0); } }
                     SizeChoice { label: root.size-label(1); enabled: !root.text-editing; selected: root.size-index == 1; clicked => { root.size-changed(1); } }
                     SizeChoice { label: root.size-label(2); enabled: !root.text-editing; selected: root.size-index == 2; clicked => { root.size-changed(2); } }
+                    if root.active-tool == 1 : HorizontalLayout {
+                        alignment: start;
+                        spacing: 2px;
+                        padding-left: 3px;
+                        Text {
+                            text: "线头";
+                            color: #94a0b3;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                        ArrowStyleChoice { label: "单实"; tooltip: "单向实心"; enabled: !root.text-editing; selected: root.arrow-style-index == 0; clicked => { root.arrow-style-changed(0); } }
+                        ArrowStyleChoice { label: "双实"; tooltip: "双向实心"; enabled: !root.text-editing; selected: root.arrow-style-index == 1; clicked => { root.arrow-style-changed(1); } }
+                        ArrowStyleChoice { label: "单开"; tooltip: "单向开口"; enabled: !root.text-editing; selected: root.arrow-style-index == 2; clicked => { root.arrow-style-changed(2); } }
+                        ArrowStyleChoice { label: "双开"; tooltip: "双向开口"; enabled: !root.text-editing; selected: root.arrow-style-index == 3; clicked => { root.arrow-style-changed(3); } }
+                        ArrowStyleChoice { label: "渐粗"; tooltip: "渐粗实心"; enabled: !root.text-editing; selected: root.arrow-style-index == 4; clicked => { root.arrow-style-changed(4); } }
+                    }
                     if root.text-editing && !root.floating : Text {
                         text: "正在输入文字：Enter 提交，Esc 取消";
                         color: #94a0b3;
@@ -1343,6 +1647,8 @@ export component RegionOverlay inherits Window {
     callback annotation-tool-changed(int);
     callback annotation-color-changed(int);
     callback annotation-size-changed(int);
+    callback annotation-arrow-style-changed(int);
+    callback annotation-drag-updated(length, length, length, length, length, length);
     callback annotation-drag-finished(length, length, length, length, length, length);
     callback annotation-freehand-started(length, length, length, length);
     callback annotation-freehand-moved(length, length, length, length);
@@ -1400,6 +1706,7 @@ export component RegionOverlay inherits Window {
     in-out property <int> active-tool: 0;
     in-out property <int> color-index: 0;
     in-out property <int> size-index: 1;
+    in-out property <int> arrow-style-index: 0;
     in-out property <bool> can-undo: false;
     in-out property <bool> can-redo: false;
     in-out property <bool> has-draft-selection: false;
@@ -1417,6 +1724,7 @@ export component RegionOverlay inherits Window {
     in-out property <length> drag-start-y: 0px;
     in-out property <length> drag-end-x: 0px;
     in-out property <length> drag-end-y: 0px;
+    property <int> drag-arrow-style: 0;
     // 当前这次自由画笔的实时屏幕逻辑采样；松开后由 Rust 转为物理轨迹并采样简化。
     property <[FreehandPoint]> freehand-points: [];
     in-out property <length> toolbar-x: 0px;
@@ -1513,52 +1821,6 @@ export component RegionOverlay inherits Window {
         root.drag-top() + root.drag-height() / 2
     }
 
-    pure function arrow-length() -> float {
-        let dx = (root.drag-end-x - root.drag-start-x) / 1px;
-        let dy = (root.drag-end-y - root.drag-start-y) / 1px;
-        sqrt(dx * dx + dy * dy)
-    }
-
-    pure function arrow-dir-x() -> float {
-        let len = root.arrow-length();
-        len > 0.001 ? ((root.drag-end-x - root.drag-start-x) / 1px) / len : 0
-    }
-
-    pure function arrow-dir-y() -> float {
-        let len = root.arrow-length();
-        len > 0.001 ? ((root.drag-end-y - root.drag-start-y) / 1px) / len : 0
-    }
-
-    pure function arrow-head-length() -> float {
-        let stroke_head = root.annotation-stroke-width * 4 > 14 ? root.annotation-stroke-width * 4 : 14;
-        let min_head = stroke_head * root.annotation-view-scale();
-        let limit = root.arrow-length() * 0.6;
-        limit < min_head ? limit : min_head
-    }
-
-    pure function arrow-base-x() -> float {
-        (root.drag-end-x / 1px) - root.arrow-dir-x() * root.arrow-head-length()
-    }
-
-    pure function arrow-base-y() -> float {
-        (root.drag-end-y / 1px) - root.arrow-dir-y() * root.arrow-head-length()
-    }
-
-    pure function arrow-left-x() -> float {
-        root.arrow-base-x() - root.arrow-dir-y() * root.arrow-head-length() * 0.5
-    }
-
-    pure function arrow-left-y() -> float {
-        root.arrow-base-y() + root.arrow-dir-x() * root.arrow-head-length() * 0.5
-    }
-
-    pure function arrow-right-x() -> float {
-        root.arrow-base-x() + root.arrow-dir-y() * root.arrow-head-length() * 0.5
-    }
-
-    pure function arrow-right-y() -> float {
-        root.arrow-base-y() - root.arrow-dir-x() * root.arrow-head-length() * 0.5
-    }
 
     pure function text-editor-width() -> length {
         min(240px, root.sel-w)
@@ -1642,6 +1904,7 @@ export component RegionOverlay inherits Window {
                     if (key == "t" || key == "T") { root.annotation-tool-changed(2); return accept; }
                     if (key == "m" || key == "M") { root.annotation-tool-changed(3); return accept; }
                     if (key == "b" || key == "B") { root.annotation-tool-changed(4); return accept; }
+                    if (key == "s" || key == "S") { root.annotation-tool-changed(11); return accept; }
                     if (key == "n" || key == "N") { root.annotation-tool-changed(5); return accept; }
                     if (key == "h" || key == "H") { root.annotation-tool-changed(7); return accept; }
                     if (key == "c" || key == "C") { if (root.picker-visible) { root.picker-copy(); } return accept; }
@@ -1805,43 +2068,22 @@ export component RegionOverlay inherits Window {
             y: min(root.drag-start-y, root.drag-end-y);
             width: abs(root.drag-end-x - root.drag-start-x);
             height: abs(root.drag-end-y - root.drag-start-y);
-            visible: (root.dragging || root.preview-pending) && (root.active-tool == 0 || root.active-tool == 3 || root.active-tool == 4);
-            border-width: root.preview-stroke-width();
-            border-color: root.active-tool == 3 || root.active-tool == 4 ? #4da6ff : root.annotation-color;
+            visible: (root.dragging || root.preview-pending) && (root.active-tool == 0 || root.active-tool == 3 || root.active-tool == 4 || root.active-tool == 11);
+            border-width: root.active-tool == 11 ? 2px : root.preview-stroke-width();
+            border-color: root.active-tool == 3 || root.active-tool == 4 || root.active-tool == 11 ? #4da6ff : root.annotation-color;
             background: transparent;
         }
-        Path {
-            x: 0;
-            y: 0;
-            width: parent.width;
-            height: parent.height;
-            viewbox-x: 0;
-            viewbox-y: 0;
-            viewbox-width: parent.width / 1px;
-            viewbox-height: parent.height / 1px;
-            fit: ImageFit.fill;
+        ArrowPreview {
+            x: 0; y: 0; width: parent.width; height: parent.height;
             visible: (root.dragging || root.preview-pending) && root.active-tool == 1;
-            stroke: root.annotation-color;
-            stroke-width: root.preview-stroke-width();
-            MoveTo { x: root.drag-start-x / 1px; y: root.drag-start-y / 1px; }
-            LineTo { x: root.arrow-base-x(); y: root.arrow-base-y(); }
-        }
-        Path {
-            x: 0;
-            y: 0;
-            width: parent.width;
-            height: parent.height;
-            viewbox-x: 0;
-            viewbox-y: 0;
-            viewbox-width: parent.width / 1px;
-            viewbox-height: parent.height / 1px;
-            fit: ImageFit.fill;
-            visible: (root.dragging || root.preview-pending) && root.active-tool == 1;
-            fill: root.annotation-color;
-            MoveTo { x: root.drag-end-x / 1px; y: root.drag-end-y / 1px; }
-            LineTo { x: root.arrow-left-x(); y: root.arrow-left-y(); }
-            LineTo { x: root.arrow-right-x(); y: root.arrow-right-y(); }
-            Close { }
+            start-x: root.drag-start-x / 1px;
+            start-y: root.drag-start-y / 1px;
+            end-x: root.drag-end-x / 1px;
+            end-y: root.drag-end-y / 1px;
+            stroke-width: root.annotation-stroke-width;
+            view-scale: root.annotation-view-scale();
+            tint: root.annotation-color;
+            style-index: (root.dragging || root.preview-pending) ? root.drag-arrow-style : root.arrow-style-index;
         }
         Rectangle {
             x: root.draft-selection-x * root.annotation-view-scale() * 1px;
@@ -1952,6 +2194,7 @@ export component RegionOverlay inherits Window {
                         root.annotation-text-anchor-chosen(self.mouse-x, self.mouse-y, self.width, self.height);
                     } else {
                         root.dragging = true;
+                        root.drag-arrow-style = root.arrow-style-index;
                         root.picker-drawing(true);
                         root.drag-start-x = self.mouse-x;
                         root.drag-start-y = self.mouse-y;
@@ -1971,6 +2214,16 @@ export component RegionOverlay inherits Window {
                 } else if (event.kind == PointerEventKind.move && root.dragging) {
                     root.drag-end-x = self.mouse-x;
                     root.drag-end-y = self.mouse-y;
+                    if (root.active-tool == 11) {
+                        root.annotation-drag-updated(
+                            root.drag-start-x,
+                            root.drag-start-y,
+                            self.mouse-x,
+                            self.mouse-y,
+                            self.width,
+                            self.height,
+                        );
+                    }
                     if (root.active-tool == 10) {
                         root.freehand-points.push({ x: self.mouse-x / 1px, y: self.mouse-y / 1px });
                         root.annotation-freehand-moved(self.mouse-x, self.mouse-y, self.width, self.height);
@@ -2177,6 +2430,7 @@ export component RegionOverlay inherits Window {
         color-index: root.color-index;
         palette: root.palette;
         size-index: root.size-index;
+        arrow-style-index: root.arrow-style-index;
         can-undo: root.can-undo;
         can-redo: root.can-redo;
         has-selection: root.has-draft-selection;
@@ -2185,6 +2439,7 @@ export component RegionOverlay inherits Window {
         tool-changed(index) => { root.annotation-tool-changed(index); }
         color-changed(index) => { root.annotation-color-changed(index); }
         size-changed(index) => { root.annotation-size-changed(index); }
+        arrow-style-changed(index) => { root.annotation-arrow-style-changed(index); }
         delete-selected => { root.annotation-delete-selected(); }
         undo => { root.annotation-undo(); }
         redo => { root.annotation-redo(); }
@@ -2241,6 +2496,7 @@ export component AnnotationEditor inherits Window {
     in-out property <int> active-tool: 0;
     in-out property <int> color-index: 0;
     in-out property <int> size-index: 1;
+    in-out property <int> arrow-style-index: 0;
     in-out property <bool> can-undo: false;
     in-out property <bool> can-redo: false;
     in-out property <bool> has-selection: false;
@@ -2260,12 +2516,15 @@ export component AnnotationEditor inherits Window {
     in-out property <length> drag-start-y: 0px;
     in-out property <length> drag-end-x: 0px;
     in-out property <length> drag-end-y: 0px;
+    property <int> drag-arrow-style: 0;
     // 当前这次自由画笔的实时屏幕逻辑采样；松开后由 Rust 转为物理轨迹并采样简化。
     property <[FreehandPoint]> freehand-points: [];
 
     callback tool-changed(int);
     callback color-changed(int);
     callback size-changed(int);
+    callback arrow-style-changed(int);
+    callback drag-updated(length, length, length, length, length, length);
     callback drag-finished(length, length, length, length, length, length);
     callback freehand-started(length, length, length, length);
     callback freehand-moved(length, length, length, length);
@@ -2354,56 +2613,9 @@ export component AnnotationEditor inherits Window {
         (canvas.height - root.image-physical-height * root.image-to-view-scale() * 1px) / 2
     }
 
-    pure function arrow-length() -> float {
-        let dx = (root.drag-end-x - root.drag-start-x) / 1px;
-        let dy = (root.drag-end-y - root.drag-start-y) / 1px;
-        sqrt(dx * dx + dy * dy)
-    }
-
-    pure function arrow-dir-x() -> float {
-        let len = root.arrow-length();
-        len > 0.001 ? ((root.drag-end-x - root.drag-start-x) / 1px) / len : 0
-    }
-
-    pure function arrow-dir-y() -> float {
-        let len = root.arrow-length();
-        len > 0.001 ? ((root.drag-end-y - root.drag-start-y) / 1px) / len : 0
-    }
-
-    // 与 annotate/render.rs 的箭头头部长度一致：max(描边宽×4, 14 物理像素) 与 0.6×长度取较小值。
-    pure function arrow-head-length() -> float {
-        let stroke_head = root.annotation-stroke-width * 4 > 14 ? root.annotation-stroke-width * 4 : 14;
-        let min_head = stroke_head * root.image-to-view-scale();
-        let limit = root.arrow-length() * 0.6;
-        limit < min_head ? limit : min_head
-    }
-
-    pure function arrow-base-x() -> float {
-        (root.drag-end-x / 1px) - root.arrow-dir-x() * root.arrow-head-length()
-    }
-
-    pure function arrow-base-y() -> float {
-        (root.drag-end-y / 1px) - root.arrow-dir-y() * root.arrow-head-length()
-    }
-
-    pure function arrow-left-x() -> float {
-        root.arrow-base-x() - root.arrow-dir-y() * root.arrow-head-length() * 0.5
-    }
-
-    pure function arrow-left-y() -> float {
-        root.arrow-base-y() + root.arrow-dir-x() * root.arrow-head-length() * 0.5
-    }
-
-    pure function arrow-right-x() -> float {
-        root.arrow-base-x() + root.arrow-dir-y() * root.arrow-head-length() * 0.5
-    }
-
-    pure function arrow-right-y() -> float {
-        root.arrow-base-y() - root.arrow-dir-x() * root.arrow-head-length() * 0.5
-    }
 
     pure function color-applies() -> bool {
-        root.active-tool != 3 && root.active-tool != 4 && root.active-tool != 6
+        root.active-tool != 3 && root.active-tool != 4 && root.active-tool != 6 && root.active-tool != 11
     }
 
     pure function size-applies() -> bool {
@@ -2414,7 +2626,7 @@ export component AnnotationEditor inherits Window {
         if (root.active-tool == 2 || root.active-tool == 5) {
             return index == 0 ? "小" : index == 1 ? "中" : "大";
         }
-        if (root.active-tool == 3 || root.active-tool == 4) {
+        if (root.active-tool == 3 || root.active-tool == 4 || root.active-tool == 11) {
             return index == 0 ? "弱" : index == 1 ? "中" : "强";
         }
         return index == 0 ? "细" : index == 1 ? "中" : "粗";
@@ -2423,7 +2635,7 @@ export component AnnotationEditor inherits Window {
     pure function size-title() -> string {
         if (root.active-tool == 2) { return "字号"; }
         if (root.active-tool == 5) { return "大小"; }
-        if (root.active-tool == 3 || root.active-tool == 4) { return "强度"; }
+        if (root.active-tool == 3 || root.active-tool == 4 || root.active-tool == 11) { return "强度"; }
         return "粗细";
     }
 
@@ -2505,6 +2717,7 @@ export component AnnotationEditor inherits Window {
                 if (key == "t" || key == "T") { root.tool-changed(2); return accept; }
                 if (key == "m" || key == "M") { root.tool-changed(3); return accept; }
                 if (key == "b" || key == "B") { root.tool-changed(4); return accept; }
+                if (key == "s" || key == "S") { root.tool-changed(11); return accept; }
                 if (key == "n" || key == "N") { root.tool-changed(5); return accept; }
             }
             return reject;
@@ -2527,6 +2740,7 @@ export component AnnotationEditor inherits Window {
             color-index: root.color-index;
             palette: root.palette;
             size-index: root.size-index;
+        arrow-style-index: root.arrow-style-index;
             can-undo: root.can-undo;
             can-redo: root.can-redo;
             has-selection: root.has-selection;
@@ -2536,6 +2750,7 @@ export component AnnotationEditor inherits Window {
             tool-changed(index) => { root.tool-changed(index); }
             color-changed(index) => { root.color-changed(index); }
             size-changed(index) => { root.size-changed(index); }
+            arrow-style-changed(index) => { root.arrow-style-changed(index); }
             delete-selected => { root.delete-selected(); }
             undo => { root.undo(); }
             redo => { root.redo(); }
@@ -2563,43 +2778,22 @@ export component AnnotationEditor inherits Window {
                 y: min(root.drag-start-y, root.drag-end-y);
                 width: abs(root.drag-end-x - root.drag-start-x);
                 height: abs(root.drag-end-y - root.drag-start-y);
-                visible: (root.dragging || root.preview-pending) && (root.active-tool == 0 || root.active-tool == 3 || root.active-tool == 4);
-                border-width: root.preview-stroke-width();
-                border-color: root.active-tool == 3 || root.active-tool == 4 ? #4da6ff : root.annotation-color;
+                visible: (root.dragging || root.preview-pending) && (root.active-tool == 0 || root.active-tool == 3 || root.active-tool == 4 || root.active-tool == 11);
+                border-width: root.active-tool == 11 ? 2px : root.preview-stroke-width();
+                border-color: root.active-tool == 3 || root.active-tool == 4 || root.active-tool == 11 ? #4da6ff : root.annotation-color;
                 background: transparent;
             }
-            Path {
-                x: 0;
-                y: 0;
-                width: parent.width;
-                height: parent.height;
-                viewbox-x: 0;
-                viewbox-y: 0;
-                viewbox-width: parent.width / 1px;
-                viewbox-height: parent.height / 1px;
-                fit: ImageFit.fill;
+            ArrowPreview {
+                x: 0; y: 0; width: parent.width; height: parent.height;
                 visible: (root.dragging || root.preview-pending) && root.active-tool == 1;
-                stroke: root.annotation-color;
-                stroke-width: root.preview-stroke-width();
-                MoveTo { x: root.drag-start-x / 1px; y: root.drag-start-y / 1px; }
-                LineTo { x: root.arrow-base-x(); y: root.arrow-base-y(); }
-            }
-            Path {
-                x: 0;
-                y: 0;
-                width: parent.width;
-                height: parent.height;
-                viewbox-x: 0;
-                viewbox-y: 0;
-                viewbox-width: parent.width / 1px;
-                viewbox-height: parent.height / 1px;
-                fit: ImageFit.fill;
-                visible: (root.dragging || root.preview-pending) && root.active-tool == 1;
-                fill: root.annotation-color;
-                MoveTo { x: root.drag-end-x / 1px; y: root.drag-end-y / 1px; }
-                LineTo { x: root.arrow-left-x(); y: root.arrow-left-y(); }
-                LineTo { x: root.arrow-right-x(); y: root.arrow-right-y(); }
-                Close { }
+                start-x: root.drag-start-x / 1px;
+                start-y: root.drag-start-y / 1px;
+                end-x: root.drag-end-x / 1px;
+                end-y: root.drag-end-y / 1px;
+                stroke-width: root.annotation-stroke-width;
+                view-scale: root.image-to-view-scale();
+                tint: root.annotation-color;
+                style-index: (root.dragging || root.preview-pending) ? root.drag-arrow-style : root.arrow-style-index;
             }
 
             // 椭圆预览：描边中心线向内收半个预览描边宽，与 tiny-skia 输出外沿一致。
@@ -2710,6 +2904,7 @@ export component AnnotationEditor inherits Window {
                             root.text-anchor-chosen(self.mouse-x, self.mouse-y, self.width, self.height);
                         } else {
                             root.dragging = true;
+                        root.drag-arrow-style = root.arrow-style-index;
                             root.drag-start-x = self.mouse-x;
                             root.drag-start-y = self.mouse-y;
                             root.drag-end-x = self.mouse-x;
@@ -2723,6 +2918,16 @@ export component AnnotationEditor inherits Window {
                     } else if (event.kind == PointerEventKind.move && root.dragging) {
                         root.drag-end-x = self.mouse-x;
                         root.drag-end-y = self.mouse-y;
+                        if (root.active-tool == 11) {
+                            root.drag-updated(
+                                root.drag-start-x,
+                                root.drag-start-y,
+                                self.mouse-x,
+                                self.mouse-y,
+                                self.width,
+                                self.height,
+                            );
+                        }
                         if (root.active-tool == 10) {
                             root.freehand-points.push({ x: self.mouse-x / 1px, y: self.mouse-y / 1px });
                             root.freehand-moved(self.mouse-x, self.mouse-y, self.width, self.height);
