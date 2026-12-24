@@ -1,0 +1,146 @@
+// 选区缩放手柄：八个视觉圆点与 24px 小命中区；边先、角后，交叠时角优先。
+export component SelectionHandles inherits Rectangle {
+    in property <length> sel-x: 0px;
+    in property <length> sel-y: 0px;
+    in property <length> sel-w: 0px;
+    in property <length> sel-h: 0px;
+    in property <bool> resizing: false;
+    in property <int> hovered-handle: -1;
+    callback hover(length, length);
+    callback pressed(length, length);
+    callback dragged(length, length);
+    callback released(length, length);
+
+    background: transparent;
+
+    // 锁定后显示八个视觉圆点；悬停或拖动中的圆点轻微放大，命中仍由各小区域交 Rust 判定。
+    Rectangle { x: root.sel-x - (root.hovered-handle == 0 ? 7px : 5px); y: root.sel-y - (root.hovered-handle == 0 ? 7px : 5px); width: root.hovered-handle == 0 ? 14px : 10px; height: root.hovered-handle == 0 ? 14px : 10px; border-radius: root.hovered-handle == 0 ? 7px : 5px; background: #ffffff; border-width: 2px; border-color: #1f7ae0; }
+    Rectangle { x: root.sel-x + root.sel-w / 2 - (root.hovered-handle == 1 ? 7px : 5px); y: root.sel-y - (root.hovered-handle == 1 ? 7px : 5px); width: root.hovered-handle == 1 ? 14px : 10px; height: root.hovered-handle == 1 ? 14px : 10px; border-radius: root.hovered-handle == 1 ? 7px : 5px; background: #ffffff; border-width: 2px; border-color: #1f7ae0; }
+    Rectangle { x: root.sel-x + root.sel-w - (root.hovered-handle == 2 ? 7px : 5px); y: root.sel-y - (root.hovered-handle == 2 ? 7px : 5px); width: root.hovered-handle == 2 ? 14px : 10px; height: root.hovered-handle == 2 ? 14px : 10px; border-radius: root.hovered-handle == 2 ? 7px : 5px; background: #ffffff; border-width: 2px; border-color: #1f7ae0; }
+    Rectangle { x: root.sel-x + root.sel-w - (root.hovered-handle == 3 ? 7px : 5px); y: root.sel-y + root.sel-h / 2 - (root.hovered-handle == 3 ? 7px : 5px); width: root.hovered-handle == 3 ? 14px : 10px; height: root.hovered-handle == 3 ? 14px : 10px; border-radius: root.hovered-handle == 3 ? 7px : 5px; background: #ffffff; border-width: 2px; border-color: #1f7ae0; }
+    Rectangle { x: root.sel-x + root.sel-w - (root.hovered-handle == 4 ? 7px : 5px); y: root.sel-y + root.sel-h - (root.hovered-handle == 4 ? 7px : 5px); width: root.hovered-handle == 4 ? 14px : 10px; height: root.hovered-handle == 4 ? 14px : 10px; border-radius: root.hovered-handle == 4 ? 7px : 5px; background: #ffffff; border-width: 2px; border-color: #1f7ae0; }
+    Rectangle { x: root.sel-x + root.sel-w / 2 - (root.hovered-handle == 5 ? 7px : 5px); y: root.sel-y + root.sel-h - (root.hovered-handle == 5 ? 7px : 5px); width: root.hovered-handle == 5 ? 14px : 10px; height: root.hovered-handle == 5 ? 14px : 10px; border-radius: root.hovered-handle == 5 ? 7px : 5px; background: #ffffff; border-width: 2px; border-color: #1f7ae0; }
+    Rectangle { x: root.sel-x - (root.hovered-handle == 6 ? 7px : 5px); y: root.sel-y + root.sel-h - (root.hovered-handle == 6 ? 7px : 5px); width: root.hovered-handle == 6 ? 14px : 10px; height: root.hovered-handle == 6 ? 14px : 10px; border-radius: root.hovered-handle == 6 ? 7px : 5px; background: #ffffff; border-width: 2px; border-color: #1f7ae0; }
+    Rectangle { x: root.sel-x - (root.hovered-handle == 7 ? 7px : 5px); y: root.sel-y + root.sel-h / 2 - (root.hovered-handle == 7 ? 7px : 5px); width: root.hovered-handle == 7 ? 14px : 10px; height: root.hovered-handle == 7 ? 14px : 10px; border-radius: root.hovered-handle == 7 ? 7px : 5px; background: #ffffff; border-width: 2px; border-color: #1f7ae0; }
+    // 每个手柄只有 24px 小命中区，内部点击交给标注层；边先、角后，重叠时角优先。
+    TouchArea {
+        x: root.sel-x + root.sel-w / 2 - 12px; y: root.sel-y - 12px; width: 24px; height: 24px;
+        mouse-cursor: n-resize;
+        pointer-event(event) => {
+            let gx = self.x + self.mouse-x;
+            let gy = self.y + self.mouse-y;
+            if (event.kind == PointerEventKind.move) {
+                if (root.resizing) { root.dragged(gx, gy); } else { root.hover(gx, gy); }
+            } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.pressed(gx, gy);
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                root.released(gx, gy);
+            }
+        }
+    }
+    TouchArea {
+        x: root.sel-x + root.sel-w - 12px; y: root.sel-y + root.sel-h / 2 - 12px; width: 24px; height: 24px;
+        mouse-cursor: e-resize;
+        pointer-event(event) => {
+            let gx = self.x + self.mouse-x;
+            let gy = self.y + self.mouse-y;
+            if (event.kind == PointerEventKind.move) {
+                if (root.resizing) { root.dragged(gx, gy); } else { root.hover(gx, gy); }
+            } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.pressed(gx, gy);
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                root.released(gx, gy);
+            }
+        }
+    }
+    TouchArea {
+        x: root.sel-x + root.sel-w / 2 - 12px; y: root.sel-y + root.sel-h - 12px; width: 24px; height: 24px;
+        mouse-cursor: s-resize;
+        pointer-event(event) => {
+            let gx = self.x + self.mouse-x;
+            let gy = self.y + self.mouse-y;
+            if (event.kind == PointerEventKind.move) {
+                if (root.resizing) { root.dragged(gx, gy); } else { root.hover(gx, gy); }
+            } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.pressed(gx, gy);
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                root.released(gx, gy);
+            }
+        }
+    }
+    TouchArea {
+        x: root.sel-x - 12px; y: root.sel-y + root.sel-h / 2 - 12px; width: 24px; height: 24px;
+        mouse-cursor: w-resize;
+        pointer-event(event) => {
+            let gx = self.x + self.mouse-x;
+            let gy = self.y + self.mouse-y;
+            if (event.kind == PointerEventKind.move) {
+                if (root.resizing) { root.dragged(gx, gy); } else { root.hover(gx, gy); }
+            } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.pressed(gx, gy);
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                root.released(gx, gy);
+            }
+        }
+    }
+    TouchArea {
+        x: root.sel-x - 12px; y: root.sel-y - 12px; width: 24px; height: 24px;
+        mouse-cursor: nw-resize;
+        pointer-event(event) => {
+            let gx = self.x + self.mouse-x;
+            let gy = self.y + self.mouse-y;
+            if (event.kind == PointerEventKind.move) {
+                if (root.resizing) { root.dragged(gx, gy); } else { root.hover(gx, gy); }
+            } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.pressed(gx, gy);
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                root.released(gx, gy);
+            }
+        }
+    }
+    TouchArea {
+        x: root.sel-x + root.sel-w - 12px; y: root.sel-y - 12px; width: 24px; height: 24px;
+        mouse-cursor: ne-resize;
+        pointer-event(event) => {
+            let gx = self.x + self.mouse-x;
+            let gy = self.y + self.mouse-y;
+            if (event.kind == PointerEventKind.move) {
+                if (root.resizing) { root.dragged(gx, gy); } else { root.hover(gx, gy); }
+            } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.pressed(gx, gy);
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                root.released(gx, gy);
+            }
+        }
+    }
+    TouchArea {
+        x: root.sel-x + root.sel-w - 12px; y: root.sel-y + root.sel-h - 12px; width: 24px; height: 24px;
+        mouse-cursor: se-resize;
+        pointer-event(event) => {
+            let gx = self.x + self.mouse-x;
+            let gy = self.y + self.mouse-y;
+            if (event.kind == PointerEventKind.move) {
+                if (root.resizing) { root.dragged(gx, gy); } else { root.hover(gx, gy); }
+            } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.pressed(gx, gy);
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                root.released(gx, gy);
+            }
+        }
+    }
+    TouchArea {
+        x: root.sel-x - 12px; y: root.sel-y + root.sel-h - 12px; width: 24px; height: 24px;
+        mouse-cursor: sw-resize;
+        pointer-event(event) => {
+            let gx = self.x + self.mouse-x;
+            let gy = self.y + self.mouse-y;
+            if (event.kind == PointerEventKind.move) {
+                if (root.resizing) { root.dragged(gx, gy); } else { root.hover(gx, gy); }
+            } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.pressed(gx, gy);
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                root.released(gx, gy);
+            }
+        }
+    }
+}

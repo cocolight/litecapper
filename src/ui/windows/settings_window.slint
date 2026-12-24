@@ -1,0 +1,141 @@
+// 设置窗口（ROADMAP #12）：保存目录、全局快捷键、默认导出行为与开机自启。
+import { Button, CheckBox, LineEdit } from "std-widgets.slint";
+
+export component SettingsWindow inherits Window {
+    title: "设置";
+    width: 520px;
+    height: 420px;
+
+    in-out property <string> save-dir: "";
+    in-out property <string> hotkey-display: "";
+    in-out property <bool> copy-to-clipboard: true;
+    in-out property <bool> autostart: false;
+    in-out property <bool> autostart-supported: true;
+    in-out property <bool> hotkey-supported: true;
+    in-out property <bool> recording: false;
+    in-out property <string> status: "";
+
+    callback browse-dir();
+    callback start-record();
+    callback key-recorded(string, bool, bool, bool, bool);
+    callback save();
+    callback close-requested();
+
+    // 录制中的按键由该焦点域接收；非录制态不抢键盘。
+    recorder := FocusScope {
+        x: 0;
+        y: 0;
+        width: 1px;
+        height: 1px;
+        key-pressed(event) => {
+            if (!root.recording) {
+                return reject;
+            }
+            root.key-recorded(
+                event.text,
+                event.modifiers.control,
+                event.modifiers.alt,
+                event.modifiers.shift,
+                event.modifiers.meta
+            );
+            return accept;
+        }
+    }
+
+    changed recording => {
+        if (root.recording) {
+            recorder.focus();
+        }
+    }
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+
+        Text {
+            text: "设置";
+            font-size: 20px;
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "保存目录";
+                width: 84px;
+                vertical-alignment: center;
+            }
+            LineEdit {
+                text <=> root.save-dir;
+                placeholder-text: "留空使用系统「图片」目录下的 litecapper";
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: "浏览…";
+                clicked => { root.browse-dir(); }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "全局快捷键";
+                width: 84px;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.hotkey-display;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+            Button {
+                text: root.recording ? "停止录制" : "录制";
+                enabled: root.hotkey-supported;
+                clicked => {
+                    if (root.recording) {
+                        root.recording = false;
+                        root.status = "已取消录制";
+                    } else {
+                        root.start-record();
+                    }
+                }
+            }
+        }
+
+        Text {
+            text: "快捷键至少含 Ctrl、Alt 或 Win 之一，主键限 A-Z、0-9、F1-F12；录制中按 Esc 取消。";
+            wrap: word-wrap;
+            font-size: 12px;
+        }
+
+        CheckBox {
+            text: "导出时同时复制到剪贴板";
+            checked <=> root.copy-to-clipboard;
+        }
+
+        CheckBox {
+            text: root.autostart-supported ? "开机自启" : "开机自启（仅 Windows 支持）";
+            checked <=> root.autostart;
+            enabled: root.autostart-supported;
+        }
+
+        Text {
+            text: root.status;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+            vertical-alignment: top;
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            Button {
+                text: "保存";
+                clicked => { root.save(); }
+            }
+            Button {
+                text: "关闭";
+                clicked => { root.close-requested(); }
+            }
+        }
+    }
+}

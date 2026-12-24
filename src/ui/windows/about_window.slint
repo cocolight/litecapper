@@ -1,0 +1,54 @@
+// 关于窗口：Slint 署名组件（LicenseRef-Slint-Royalty-free-2.0 要求）与项目许可证全文。
+import { AboutSlint, Button, TextEdit } from "std-widgets.slint";
+
+export component AboutWindow inherits Window {
+    title: "关于 Litecapper";
+    width: 560px;
+    height: 600px;
+
+    in property <string> app-version;
+    in-out property <string> license-text;
+    callback close-requested();
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "Litecapper";
+                font-size: 22px;
+            }
+            Text {
+                text: "版本 " + root.app-version;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            text: "项目许可证：PolyForm Noncommercial 1.0.0";
+        }
+
+        AboutSlint {
+            height: 120px;
+        }
+
+        Text {
+            text: "项目许可证全文";
+        }
+        TextEdit {
+            text <=> root.license-text;
+            read-only: true;
+            wrap: word-wrap;
+            vertical-stretch: 1;
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            Button {
+                text: "关闭";
+                clicked => { root.close-requested(); }
+            }
+        }
+    }
+}

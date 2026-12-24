@@ -1,0 +1,52 @@
+// 带图标与文字的操作按钮。
+import { GlyphIcon } from "glyph_icon.slint";
+
+export component ActionButton inherits Rectangle {
+    in property <string> glyph;
+    in property <string> label;
+    in property <string> tooltip;
+    in property <bool> enabled: true;
+    in property <bool> primary: false;
+    // 窄视口紧凑模式：只留图标与悬停提示，宽度由宿主压到 36px。
+    in property <bool> compact: false;
+    callback clicked();
+    height: 36px;
+    border-radius: 8px;
+    background: !root.enabled ? #262a33 : root.primary
+        ? (area.pressed ? #1d4ed8 : area.has-hover ? #3b82f6 : #2563eb)
+        : (area.pressed ? #3a4252 : area.has-hover ? #343b4a : #2a2f3a);
+
+    HorizontalLayout {
+        alignment: center;
+        spacing: root.compact ? 0px : 5px;
+        padding-left: root.compact ? 10px : 8px;
+        padding-right: root.compact ? 10px : 8px;
+        // 图标容器和文字框都占满按钮高度，图标用固定偏移居中，避免 15px 图标与文字视觉错行。
+        Rectangle {
+            width: 16px;
+            height: parent.height;
+            background: transparent;
+            GlyphIcon {
+                x: 0;
+                y: 10px;
+                width: 16px;
+                height: 16px;
+                kind: root.glyph;
+                tint: root.enabled ? #ffffff : #667085;
+            }
+        }
+        if !root.compact : Text {
+            height: parent.height;
+            text: root.label;
+            color: root.enabled ? #ffffff : #667085;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    area := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+    Tooltip { text: @markdown("\{root.tooltip}"); }
+}

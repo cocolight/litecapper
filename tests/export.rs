@@ -1,6 +1,7 @@
 // 导出的纯逻辑测试：命名、帧槽与错误文案，CI 任意平台可跑。
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use litecapper::capture::Frame;
@@ -40,6 +41,24 @@ fn latest_frame_returns_the_most_recent_capture() {
 
     let frame = slot.get().expect("应取到最近一帧");
     assert_eq!(frame.width, 9, "应保留最后一次截图");
+}
+
+#[test]
+fn shared_latest_frame_reuses_pixels_until_replaced_without_aliasing_overwrites() {
+    let slot = LatestFrame::default();
+    let first = Arc::new(sample_frame());
+    slot.set_shared(Arc::clone(&first));
+    let observed = slot.get_shared().expect("应取到共享帧");
+    assert!(Arc::ptr_eq(&observed, &first), "读取不应复制像素");
+
+    let mut replacement = sample_frame();
+    replacement.width = 9;
+    let second = Arc::new(replacement);
+    slot.set_shared(Arc::clone(&second));
+    let latest = slot.get_shared().expect("应取到覆盖后的共享帧");
+    assert!(Arc::ptr_eq(&latest, &second));
+    assert_eq!(first.width, 2, "覆盖最近帧不改变此前取得的句柄");
+    assert_eq!(slot.get().expect("兼容读取仍返回 owned 帧").width, 9);
 }
 
 #[test]
@@ -85,7 +104,7 @@ fn configured_save_dir_receives_png_export() {
         save_dir: Some(dir.clone()),
         copy_to_clipboard: false,
     };
-    let report = export_both(sample_frame(), &options);
+    let report = export_both(&sample_frame(), &options);
 
     let outcome = report.png.expect("自定义目录导出应成功");
     let path = PathBuf::from(&outcome.detail);
@@ -132,7 +151,7 @@ fn disabled_clipboard_skips_clipboard_target() {
         copy_to_clipboard: false,
     };
 
-    let report = export_with_targets(sample_frame(), &options, &png, &clipboard);
+    let report = export_with_targets(&sample_frame(), &options, &png, &clipboard);
 
     assert!(report.png.is_ok());
     assert_eq!(png.calls(), 1);
@@ -145,7 +164,7 @@ fn enabled_clipboard_calls_clipboard_target() {
     let png = CountingTarget::new();
     let clipboard = CountingTarget::new();
 
-    let report = export_with_targets(sample_frame(), &ExportOptions::default(), &png, &clipboard);
+    let report = export_with_targets(&sample_frame(), &ExportOptions::default(), &png, &clipboard);
 
     assert_eq!(clipboard.calls(), 1);
     assert!(report.clipboard.is_some());
@@ -187,7 +206,7 @@ fn save_png_only_writes_png_even_when_options_enable_copy() {
         copy_to_clipboard: true,
     };
 
-    let outcome = save_png_only(sample_frame(), &options).expect("仅保存应写出 PNG");
+    let outcome = save_png_only(&sample_frame(), &options).expect("仅保存应写出 PNG");
 
     assert_eq!(outcome.target, "PNG", "仅保存不应返回剪贴板目标结果");
     let path = PathBuf::from(&outcome.detail);

@@ -1,5 +1,7 @@
 // 贴图纯逻辑测试：缩放保持宽高比与上下限、多贴图独立、关闭互不影响与来源帧像素一致。
 
+use std::sync::Arc;
+
 use litecapper::app::pin_flow::{PinError, PinManager};
 use litecapper::capture::Frame;
 use litecapper::pin;
@@ -24,6 +26,25 @@ fn frame(width: u32, height: u32, seed: u8) -> Frame {
         origin_y: 0,
         scale_factor: 1.0,
     }
+}
+
+#[test]
+fn shared_pin_reuses_source_frame_and_stays_valid_after_removal() {
+    let mut manager = PinManager::new();
+    let shared = Arc::new(frame(8, 6, 3));
+    let record = manager
+        .add_shared(Arc::clone(&shared))
+        .expect("有效共享帧应可贴图");
+    assert!(
+        Arc::ptr_eq(&record.frame_arc(), &shared),
+        "创建贴图不应复制像素"
+    );
+    let retained = record.frame_arc();
+    let id = record.id();
+
+    assert!(manager.remove(id));
+    assert_eq!(retained.width, 8);
+    assert!(Arc::ptr_eq(&retained, &shared), "关闭贴图不影响其他持有者");
 }
 
 #[test]

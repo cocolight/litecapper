@@ -75,17 +75,18 @@ impl PinManager {
 
     /// 用来源帧新增一张贴图；帧无效时返回错误且不改变现有贴图。
     pub fn add(&mut self, frame: Frame) -> Result<PinRecord, PinError> {
+        self.add_shared(Arc::new(frame))
+    }
+
+    /// 用共享只读帧新增贴图；最近截图或已渲染结果不必再复制一份像素。
+    pub fn add_shared(&mut self, frame: Arc<Frame>) -> Result<PinRecord, PinError> {
         if !frame.has_consistent_buffer() || frame.width == 0 || frame.height == 0 {
             return Err(PinError::InvalidFrame);
         }
         let id = self.next_id;
         self.next_id = self.next_id.saturating_add(1);
         let view = PinView::new(frame.width, frame.height);
-        let record = PinRecord {
-            id,
-            frame: Arc::new(frame),
-            view,
-        };
+        let record = PinRecord { id, frame, view };
         self.pins.push(record.clone());
         Ok(record)
     }

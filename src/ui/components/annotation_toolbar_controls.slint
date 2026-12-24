@@ -1,0 +1,98 @@
+// 标注工具栏内部使用的轻量控件：分隔线、色块、粗细/字号分段选择与箭头线头选择。
+
+export component ToolDivider inherits Rectangle {
+    width: 1px;
+    height: 22px;
+    background: #3b4250;
+}
+
+export component ColorSwatch inherits Rectangle {
+    in property <color> swatch;
+    in property <bool> selected: false;
+    in property <bool> enabled: true;
+    in property <string> tooltip;
+    callback clicked();
+    width: 24px;
+    height: 26px;
+    background: transparent;
+
+    // 外圈在 24×26 点击区域内上下居中；选中白圈紧贴色点，只留 2px 间隙。
+    Rectangle {
+        x: 0px;
+        y: 1px;
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        background: transparent;
+        border-width: root.selected ? 2px : 1px;
+        border-color: root.selected ? #ffffff : rgba(255, 255, 255, 0.24);
+    }
+    Rectangle {
+        x: 4px;
+        y: 5px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: root.swatch;
+        border-width: root.swatch == #ffffff ? 1px : 0px;
+        border-color: #cbd5e1;
+    }
+    area := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+    Tooltip { text: @markdown("\{root.tooltip}"); }
+}
+
+export component SizeChoice inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 42px;
+    height: 26px;
+    border-radius: 6px;
+    background: root.selected ? #2563eb : area.has-hover && root.enabled ? #343b4a : transparent;
+
+    Text {
+        text: root.label;
+        color: root.enabled ? (root.selected ? #ffffff : #d5dbe6) : #667085;
+        font-size: 12px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: parent.width;
+        height: parent.height;
+    }
+    area := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+// 五种箭头线头的分段选择：短标签放进紧凑工具栏，完整名称放在悬停提示。
+export component ArrowStyleChoice inherits Rectangle {
+    in property <string> label;
+    in property <string> tooltip;
+    in property <bool> selected: false;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 33px;
+    height: 26px;
+    border-radius: 6px;
+    background: root.selected ? #2563eb : area.has-hover && root.enabled ? #343b4a : transparent;
+
+    Text {
+        text: root.label;
+        color: root.enabled ? (root.selected ? #ffffff : #d5dbe6) : #667085;
+        font-size: 12px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: parent.width;
+        height: parent.height;
+    }
+    area := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+    Tooltip { text: @markdown("\{root.tooltip}"); }
+}

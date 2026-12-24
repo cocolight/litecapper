@@ -1,0 +1,13 @@
+// 领域与界面之间的公开数据类型；由 Rust 侧构造或读取。
+
+// 自由画笔实时预览的单个屏幕逻辑坐标采样点。
+export struct FreehandPoint {
+    x: float,
+    y: float,
+}
+
+// 色板条目由 Rust 侧从领域色板生成，界面不另存色值或名称。
+export struct PaletteSwatch {
+    value: color,
+    label: string,
+}

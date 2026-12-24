@@ -24,6 +24,12 @@ pub fn render(base: &Frame, annotations: &[Annotation]) -> Result<Frame, Annotat
     }
 
     let mut pixmap = pixmap_from_frame(base)?;
+    draw_annotations(&mut pixmap, annotations)?;
+    frame_from_pixmap(base, &pixmap)
+}
+
+/// 在已准备好的底图像素上按顺序绘制全部标注。
+fn draw_annotations(pixmap: &mut Pixmap, annotations: &[Annotation]) -> Result<(), AnnotateError> {
     for annotation in annotations {
         match annotation {
             Annotation::Rect {
@@ -33,7 +39,7 @@ pub fn render(base: &Frame, annotations: &[Annotation]) -> Result<Frame, Annotat
                 height,
                 color,
                 stroke_width,
-            } => draw_rect(&mut pixmap, *x, *y, *width, *height, *color, *stroke_width),
+            } => draw_rect(pixmap, *x, *y, *width, *height, *color, *stroke_width),
             Annotation::Ellipse {
                 x,
                 y,
@@ -41,53 +47,53 @@ pub fn render(base: &Frame, annotations: &[Annotation]) -> Result<Frame, Annotat
                 height,
                 color,
                 stroke_width,
-            } => draw_ellipse(&mut pixmap, *x, *y, *width, *height, *color, *stroke_width),
+            } => draw_ellipse(pixmap, *x, *y, *width, *height, *color, *stroke_width),
             Annotation::Line {
                 from,
                 to,
                 color,
                 stroke_width,
-            } => draw_line(&mut pixmap, *from, *to, *color, *stroke_width),
+            } => draw_line(pixmap, *from, *to, *color, *stroke_width),
             Annotation::Freehand {
                 points,
                 color,
                 stroke_width,
-            } => draw_freehand(&mut pixmap, points, *color, *stroke_width),
+            } => draw_freehand(pixmap, points, *color, *stroke_width),
             Annotation::Arrow {
                 from,
                 to,
                 color,
                 stroke_width,
                 arrow_style,
-            } => draw_arrow(&mut pixmap, *from, *to, *color, *stroke_width, *arrow_style),
+            } => draw_arrow(pixmap, *from, *to, *color, *stroke_width, *arrow_style),
             Annotation::Text {
                 x,
                 y,
                 content,
                 font_size,
                 color,
-            } => draw_text(&mut pixmap, *x, *y, content, *font_size, *color)?,
+            } => draw_text(pixmap, *x, *y, content, *font_size, *color)?,
             Annotation::Mosaic {
                 x,
                 y,
                 width,
                 height,
                 block_size,
-            } => effects::apply_mosaic(&mut pixmap, *x, *y, *width, *height, *block_size),
+            } => effects::apply_mosaic(pixmap, *x, *y, *width, *height, *block_size),
             Annotation::Blur {
                 x,
                 y,
                 width,
                 height,
                 radius,
-            } => effects::apply_blur(&mut pixmap, *x, *y, *width, *height, *radius),
+            } => effects::apply_blur(pixmap, *x, *y, *width, *height, *radius),
             Annotation::Spotlight {
                 x,
                 y,
                 width,
                 height,
                 dim,
-            } => effects::apply_spotlight(&mut pixmap, *x, *y, *width, *height, *dim),
+            } => effects::apply_spotlight(pixmap, *x, *y, *width, *height, *dim),
             Annotation::Number {
                 x,
                 y,
@@ -95,17 +101,162 @@ pub fn render(base: &Frame, annotations: &[Annotation]) -> Result<Frame, Annotat
                 color,
                 radius,
                 font_size,
-            } => draw_number(&mut pixmap, *x, *y, *number, *color, *radius, *font_size)?,
+            } => draw_number(pixmap, *x, *y, *number, *color, *radius, *font_size)?,
         }
     }
-
-    frame_from_pixmap(base, &pixmap)
+    Ok(())
 }
 
-/// 以完整冻结帧为绝对坐标渲染，再只返回当前 `region`。
+/// 判断一条非破坏性标注能否只在区域内合成而不改变像素。
 ///
-/// 标注坐标相对当前裁剪底图；加上 `region` 原点后按原顺序绘制。马赛克、模糊仍在
-/// 未裁剪的冻结帧坐标上计算，因此缩小选区不会改变块相位、邻域或被裁掉一侧的取值。
+/// tiny-skia 对跨画布边界的描边可能产生不同的抗锯齿覆盖：完整落在区域内与完全在区域外
+/// 都不受影响，只有包围盒横跨边界时需要更大的依赖子画布。文字按目标像素逐个混合，越界像素直接
+/// 忽略，因此任意位置都与整帧结果一致。
+fn can_render_on_local_canvas(annotation: &Annotation, width: f32, height: f32) -> bool {
+    if matches!(
+        annotation,
+        Annotation::Mosaic { .. } | Annotation::Blur { .. } | Annotation::Spotlight { .. }
+    ) {
+        return false;
+    }
+    if matches!(annotation, Annotation::Text { .. }) {
+        return true;
+    }
+    let (x, y, w, h) = annotation.bounds();
+    if ![x, y, w, h, width, height]
+        .iter()
+        .all(|value| value.is_finite())
+    {
+        return false;
+    }
+    let right = x + w;
+    let bottom = y + h;
+    let inside = x >= 0.0 && y >= 0.0 && right <= width && bottom <= height;
+    let outside = right <= 0.0 || bottom <= 0.0 || x >= width || y >= height;
+    inside || outside
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PixelRect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+impl PixelRect {
+    fn intersects(self, other: Self) -> bool {
+        self.left < other.right
+            && other.left < self.right
+            && self.top < other.bottom
+            && other.top < self.bottom
+    }
+
+    fn clipped(self, bounds: Self) -> Option<Self> {
+        let rect = Self {
+            left: self.left.max(bounds.left),
+            top: self.top.max(bounds.top),
+            right: self.right.min(bounds.right),
+            bottom: self.bottom.min(bounds.bottom),
+        };
+        (rect.left < rect.right && rect.top < rect.bottom).then_some(rect)
+    }
+
+    fn covers(self, other: Self) -> bool {
+        other.left >= self.left
+            && other.top >= self.top
+            && other.right <= self.right
+            && other.bottom <= self.bottom
+    }
+}
+
+fn annotation_extent(annotation: &Annotation) -> Option<PixelRect> {
+    if matches!(annotation, Annotation::Text { .. }) {
+        return None;
+    }
+    let (x, y, width, height) = annotation.bounds();
+    if ![x, y, width, height].iter().all(|value| value.is_finite()) {
+        return None;
+    }
+    // 序号徽章里的字形由字体直接混合，给框外留出字号的保守余量。
+    let pad = match annotation {
+        Annotation::Number { font_size, .. } if font_size.is_finite() && *font_size > 0.0 => {
+            font_size.ceil() as i32
+        }
+        _ => 0,
+    };
+    Some(PixelRect {
+        left: x.floor() as i32 - pad,
+        top: y.floor() as i32 - pad,
+        right: (x + width).ceil() as i32 + pad,
+        bottom: (y + height).ceil() as i32 + pad,
+    })
+}
+
+/// 为局部子画布挑选会影响目标选区的标注，返回画布范围（选区局部像素坐标）与保留下标。
+fn plan_local_canvas(
+    annotation_count: usize,
+    annotations: &[Annotation],
+    canvas: PixelRect,
+    target: PixelRect,
+) -> Option<(PixelRect, Vec<usize>)> {
+    let mut relevant = vec![target];
+    let mut keep = vec![false; annotation_count];
+    for (index, annotation) in annotations.iter().enumerate().rev() {
+        match annotation {
+            Annotation::Text { .. } => keep[index] = true,
+            Annotation::Mosaic { .. } | Annotation::Blur { .. } => {
+                let extent = annotation_extent(annotation)?.clipped(canvas)?;
+                if relevant.iter().any(|rect| extent.intersects(*rect)) {
+                    keep[index] = true;
+                    relevant.push(extent);
+                }
+            }
+            Annotation::Spotlight { .. } => {
+                let raw = annotation_extent(annotation)?;
+                let bright = raw.clipped(canvas);
+                let affects = match bright {
+                    None => true,
+                    Some(bright) => relevant.iter().any(|rect| !bright.covers(*rect)),
+                };
+                keep[index] = affects;
+            }
+            _ => {
+                let extent = annotation_extent(annotation)?;
+                if extent
+                    .clipped(canvas)
+                    .is_some_and(|extent| relevant.iter().any(|rect| extent.intersects(*rect)))
+                {
+                    keep[index] = true;
+                }
+            }
+        }
+    }
+    let mut window = target;
+    for (index, annotation) in annotations.iter().enumerate() {
+        if keep[index]
+            && let Some(extent) = annotation_extent(annotation).and_then(|r| r.clipped(canvas))
+        {
+            window.left = window.left.min(extent.left);
+            window.top = window.top.min(extent.top);
+            window.right = window.right.max(extent.right);
+            window.bottom = window.bottom.max(extent.bottom);
+        }
+    }
+    let kept: Vec<usize> = keep
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, keep)| keep.then_some(index))
+        .collect();
+    Some((window, kept))
+}
+
+/// 只合成当前 `region`，输出与整帧渲染后裁剪逐像素一致。
+///
+/// 标注坐标相对当前裁剪底图。仅含可在局部画布安全绘制的矢量、文字、序号时，直接在局部
+/// 底图上按原顺序绘制，分配与光栅化限于选区。马赛克、模糊、聚光灯依赖完整冻结帧的
+/// 块相位、邻域或前后顺序，这类效果与跨界描边只扩大到最小依赖子画布并按绝对坐标渲染，
+/// 再裁到目标选区；无法局部复现时才回退到整帧绝对坐标渲染再裁剪。
 pub fn render_in_region(
     frozen: &Frame,
     region: crate::region::Region,
@@ -115,6 +266,80 @@ pub fn render_in_region(
         return frozen
             .crop(&region)
             .map_err(|_| AnnotateError::InvalidFrame);
+    }
+    if annotations.iter().all(|annotation| {
+        can_render_on_local_canvas(annotation, region.width as f32, region.height as f32)
+    }) {
+        // 标注已是 region 局部坐标：裁剪后的底图与它们同一坐标系，无需平移或整帧副本。
+        let local = frozen
+            .crop(&region)
+            .map_err(|_| AnnotateError::InvalidFrame)?;
+        // tiny-skia 在非完全不透明底图上可能有单像素覆盖舍入差异；这类底图不走局部直绘，转入下方依赖子画布规划，必要时回退整帧。
+        if local
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[3] == 255)
+        {
+            return render(&local, annotations);
+        }
+    }
+
+    // 效果与跨界描边：只扩大到会影响目标的相关标注范围，仍可远小于完整冻结帧。
+    let canvas = PixelRect {
+        left: -region.x,
+        top: -region.y,
+        right: frozen.width as i32 - region.x,
+        bottom: frozen.height as i32 - region.y,
+    };
+    let target = PixelRect {
+        left: 0,
+        top: 0,
+        right: region.width as i32,
+        bottom: region.height as i32,
+    };
+    if canvas.left < 0
+        && canvas.top < 0
+        && canvas.right > canvas.left
+        && canvas.bottom > canvas.top
+        && let Some((window, kept)) =
+            plan_local_canvas(annotations.len(), annotations, canvas, target)
+        && (window.left > canvas.left
+            || window.top > canvas.top
+            || window.right < canvas.right
+            || window.bottom < canvas.bottom)
+    {
+        let sub_region = crate::region::Region {
+            x: region.x + window.left,
+            y: region.y + window.top,
+            width: (window.right - window.left) as u32,
+            height: (window.bottom - window.top) as u32,
+        };
+        if let Ok(local) = frozen.crop(&sub_region)
+            && local
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[3] == 255)
+        {
+            let shifted: Vec<Annotation> = kept
+                .into_iter()
+                .map(|index| annotations[index].translated(-window.left, -window.top))
+                .collect();
+            if let Ok(rendered) = render(&local, &shifted) {
+                let target_in_window = crate::region::Region {
+                    x: target.left - window.left,
+                    y: target.top - window.top,
+                    width: region.width,
+                    height: region.height,
+                };
+                return rendered
+                    .crop(&target_in_window)
+                    .map_err(|_| AnnotateError::InvalidFrame);
+            }
+        }
     }
     let absolute: Vec<Annotation> = annotations
         .iter()
@@ -227,8 +452,8 @@ fn draw_rect(
     color: Color,
     stroke: f32,
 ) {
-    // 拖动预览的橡皮筋边框画在矩形内侧；把描边中心线向内收半个描边宽，
-    // 让渲染外沿与拖动范围一致，避免松开鼠标后矩形看起来变大。
+    // 矩形描边画在标注外接框内侧；把描边中心线向内收半个描边宽，
+    // 让成品外沿与标注的 x、y、宽高一致，不向外多占像素。
     let inner_width = width - stroke;
     let inner_height = height - stroke;
     let (rx, ry, rw, rh) = if inner_width > 0.0 && inner_height > 0.0 {
@@ -513,8 +738,89 @@ fn draw_open_head(pixmap: &mut Pixmap, head: ArrowHead, color: Color, stroke_wid
 
 #[cfg(test)]
 mod tests {
-    use super::{number_text_color, relative_luminance};
-    use crate::annotate::{COLOR_PALETTE, Color};
+    use super::{
+        PixelRect, can_render_on_local_canvas, number_text_color, plan_local_canvas,
+        relative_luminance,
+    };
+    use crate::annotate::{Annotation, COLOR_PALETTE, Color, Point};
+
+    #[test]
+    fn local_canvas_eligibility_keeps_cross_boundary_vectors_and_effects_on_full_frame() {
+        let rect = |x1, y1, x2, y2| {
+            Annotation::rect_from_drag(Point { x: x1, y: y1 }, Point { x: x2, y: y2 }).unwrap()
+        };
+        let inside = rect(3.0, 4.0, 62.0, 39.0);
+        let crossing = rect(62.0, 10.0, 118.0, 50.0);
+        let outside = rect(120.0, 10.0, 150.0, 50.0);
+        let ellipse_crossing =
+            Annotation::ellipse_from_drag(Point { x: 42.0, y: 18.0 }, Point { x: 118.0, y: 63.0 })
+                .unwrap();
+        let text = Annotation::text_at(Point { x: 100.0, y: 60.0 }, "跨边界文字").unwrap();
+        let mosaic =
+            Annotation::mosaic_from_drag(Point { x: 10.0, y: 10.0 }, Point { x: 40.0, y: 30.0 })
+                .unwrap();
+        let (width, height) = (112.0, 80.0);
+
+        assert!(can_render_on_local_canvas(&inside, width, height));
+        assert!(can_render_on_local_canvas(&outside, width, height));
+        assert!(can_render_on_local_canvas(&text, width, height));
+        assert!(!can_render_on_local_canvas(
+            &ellipse_crossing,
+            width,
+            height
+        ));
+        assert!(!can_render_on_local_canvas(&mosaic, width, height));
+        assert!(!can_render_on_local_canvas(&crossing, width, height));
+    }
+
+    #[test]
+    fn render_plan_expands_only_for_effects_and_annotations_they_can_influence() {
+        let annotations = vec![
+            Annotation::rect_from_drag(Point { x: 40.0, y: 70.0 }, Point { x: 80.0, y: 90.0 })
+                .unwrap(),
+            Annotation::rect_from_drag(Point { x: 160.0, y: 160.0 }, Point { x: 190.0, y: 190.0 })
+                .unwrap(),
+            Annotation::rect_from_drag(Point { x: 85.0, y: 85.0 }, Point { x: 100.0, y: 100.0 })
+                .unwrap(),
+            Annotation::blur_from_drag(Point { x: 70.0, y: 70.0 }, Point { x: 130.0, y: 95.0 })
+                .unwrap(),
+            Annotation::text_at(Point { x: 90.0, y: 90.0 }, "始终保留").unwrap(),
+            Annotation::spotlight_from_drag(
+                Point { x: 75.0, y: 75.0 },
+                Point { x: 125.0, y: 125.0 },
+            )
+            .unwrap(),
+        ];
+        let canvas = PixelRect {
+            left: -50,
+            top: -50,
+            right: 250,
+            bottom: 250,
+        };
+        let target = PixelRect {
+            left: 80,
+            top: 80,
+            right: 120,
+            bottom: 120,
+        };
+        let (window, kept) =
+            plan_local_canvas(annotations.len(), &annotations, canvas, target).expect("有效计划");
+        assert_eq!(
+            window,
+            PixelRect {
+                left: 40,
+                top: 70,
+                right: 130,
+                bottom: 120
+            }
+        );
+        assert_eq!(
+            kept,
+            vec![0, 2, 3, 4],
+            "远处矢量与覆盖相关范围的聚光灯不参与"
+        );
+        assert!(window.left > canvas.left && window.right < canvas.right);
+    }
 
     #[test]
     fn number_digits_use_dark_text_on_light_badges_and_white_on_dark_badges() {

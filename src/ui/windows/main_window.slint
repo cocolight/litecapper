@@ -1,0 +1,173 @@
+// 主窗口：截图入口、最近截图动作与状态。
+import { LauncherButton } from "../components/launcher_button.slint";
+
+export component MainWindow inherits Window {
+    title: "Litecapper";
+    // 显式尺寸：不写时 Slint 按布局最小尺寸建窗，Windows 高 DPI 下会小到裁切内容。
+    width: 420px;
+    height: 520px;
+    background: #f5f5f7;
+
+    in-out property <string> status: "就绪";
+    in-out property <bool> has-capture: false;
+    // UI 只发出截图请求；抓屏调度由 Rust 壳层接线、app::capture_flow 与遮罩草稿编排完成。
+    callback capture();
+    callback capture-region();
+    callback capture-window();
+    callback long-capture();
+    callback annotate();
+    callback pin();
+    callback export-image();
+    callback show-about();
+    callback show-settings();
+
+    // 顶层菜单：Slint 署名协议要求从顶层菜单可进入关于界面。
+    MenuBar {
+        Menu {
+            title: "设置";
+            MenuItem {
+                title: "首选项…";
+                activated => { root.show-settings(); }
+            }
+        }
+        Menu {
+            title: "帮助";
+            MenuItem {
+                title: "关于 Litecapper";
+                role: about;
+                activated => { root.show-about(); }
+            }
+        }
+    }
+
+    VerticalLayout {
+        spacing: 16px;
+        padding: 22px;
+
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                text: "Litecapper";
+                font-size: 26px;
+                font-weight: 700;
+                color: #1d1d1f;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: "轻量截图与标注";
+                color: #6e6e73;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+        }
+
+        Rectangle {
+            background: #ffffff;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: #e5e7eb;
+            height: 196px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 9px;
+                Text {
+                    text: "开始截图";
+                    color: #1d1d1f;
+                    font-size: 14px;
+                    font-weight: 600;
+                }
+                LauncherButton {
+                    label: "区域截图";
+                    caption: "拖选屏幕区域，松开后直接标注";
+                    primary: true;
+                    clicked => { root.capture-region(); }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    LauncherButton {
+                        label: "全屏";
+                        horizontal-stretch: 1;
+                        clicked => { root.capture(); }
+                    }
+                    LauncherButton {
+                        label: "窗口";
+                        horizontal-stretch: 1;
+                        clicked => { root.capture-window(); }
+                    }
+                    LauncherButton {
+                        label: "长截图";
+                        horizontal-stretch: 1;
+                        clicked => { root.long-capture(); }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            background: #ffffff;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: #e5e7eb;
+            // 固定高度容纳「无截图」提示；隐藏提示时仍保持按钮行不被裁切。
+            height: 137px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 9px;
+                Text {
+                    text: "最近截图";
+                    color: #1d1d1f;
+                    font-size: 14px;
+                    font-weight: 600;
+                }
+                Text {
+                    visible: !root.has-capture;
+                    text: "完成一次截图后，可在这里继续标注、贴图或导出";
+                    color: #8a8f98;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    height: 20px;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    LauncherButton {
+                        label: "标注";
+                        enabled: root.has-capture;
+                        horizontal-stretch: 1;
+                        clicked => { root.annotate(); }
+                    }
+                    LauncherButton {
+                        label: "贴图";
+                        enabled: root.has-capture;
+                        horizontal-stretch: 1;
+                        clicked => { root.pin(); }
+                    }
+                    LauncherButton {
+                        label: "导出";
+                        enabled: root.has-capture;
+                        horizontal-stretch: 1;
+                        clicked => { root.export-image(); }
+                    }
+                }
+            }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        Rectangle {
+            background: #eceff4;
+            border-radius: 9px;
+            height: 44px;
+            Text {
+                x: 12px;
+                width: parent.width - 24px;
+                height: parent.height;
+                text: root.status;
+                color: #394150;
+                font-size: 12px;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

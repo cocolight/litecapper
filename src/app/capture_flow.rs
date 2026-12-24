@@ -1,6 +1,7 @@
-// 全屏截图流程编排：抓屏在工作线程执行，结果携带 epoch 回传，
-// 主线程据此丢弃过期结果（ADR-0003 线程模型）。这里只放可单测的纯逻辑。
+// 截图、输出与预览流程编排：工作线程回传结果，主线程按世代丢弃过期结果（ADR-0003）。
+// 本模块提供抓屏请求编号、输出忙碌门与预览队列，只放可单测的纯逻辑。
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::capture::{CaptureBackend, CaptureError, Frame};
@@ -21,6 +22,79 @@ impl Epoch {
     /// 结果是否对应当前最新请求；过期结果由 UI 层丢弃。
     pub fn is_current(&self, request: u64) -> bool {
         self.last.load(Ordering::SeqCst) == request
+    }
+}
+
+/// 一次已获准执行的后台输出令牌；令牌号同时用于输出失效判断。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutputTicket {
+    request: u64,
+}
+
+/// 后台输出完成时对忙碌状态的处置结果。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutputFinish {
+    /// 本次完成确实清理了当前忙碌槽；被取消后已有新任务时旧完成不会清掉新槽。
+    pub released: bool,
+    /// 清理时请求仍有效，UI 才可提交结果。
+    pub current: bool,
+}
+
+/// 同一宿主同时只允许一个输出任务的纯状态门。渲染与 I/O 不持锁，只在申请、查询、完成时访问原子量。
+#[derive(Debug)]
+pub struct OutputGate {
+    epoch: Arc<Epoch>,
+    active: AtomicU64,
+}
+
+impl OutputGate {
+    const CLAIMING: u64 = u64::MAX;
+
+    /// 用指定世代源创建门；主窗口可与截图共用同一世代，使新截图使旧导出结果过期。
+    pub fn new(epoch: Arc<Epoch>) -> Self {
+        Self {
+            epoch,
+            active: AtomicU64::new(0),
+        }
+    }
+
+    /// 空闲时申请唯一任务；已有任务时返回 `None`，且不递增世代、不影响正在执行的任务。
+    pub fn try_begin(&self) -> Option<OutputTicket> {
+        self.active
+            .compare_exchange(0, Self::CLAIMING, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()?;
+        let request = self.epoch.begin();
+        self.active.store(request, Ordering::SeqCst);
+        Some(OutputTicket { request })
+    }
+
+    /// 使当前任务过期并释放忙碌槽；之后可立即开始新任务，旧任务完成不得清理新槽。
+    pub fn cancel(&self) {
+        self.epoch.begin();
+        self.active.store(0, Ordering::SeqCst);
+    }
+
+    /// 任务是否仍有效且仍拥有忙碌槽；工作线程在渲染后和昂贵 I/O 前调用。
+    pub fn is_current(&self, ticket: OutputTicket) -> bool {
+        self.active.load(Ordering::SeqCst) == ticket.request
+            && self.epoch.is_current(ticket.request)
+    }
+
+    /// 任务完成：仅当仍拥有忙碌槽时清理；返回是否应提交 UI 结果。
+    pub fn finish(&self, ticket: OutputTicket) -> OutputFinish {
+        let released = self
+            .active
+            .compare_exchange(ticket.request, 0, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok();
+        OutputFinish {
+            released,
+            current: released && self.epoch.is_current(ticket.request),
+        }
+    }
+
+    /// 当前是否没有输出任务。
+    pub fn is_idle(&self) -> bool {
+        self.active.load(Ordering::SeqCst) == 0
     }
 }
 
