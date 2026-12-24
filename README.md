@@ -36,6 +36,8 @@ cargo fetch
 cargo run
 ```
 
+Windows 本机自动化测试若遇到「打开文件 - 安全警告 / 无法验证发布者」，用 `./scripts/dev-sign.ps1` 给 `target\debug\litecapper.exe` 做自签名、加入本机信任并清除来源标记；详见 [.agents/configuration.md](.agents/configuration.md) §10。
+
 ## 测试 / 检查
 
 ```bash
