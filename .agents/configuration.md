@@ -112,6 +112,8 @@ CI 会红 —— 这是刻意的，占位空转会制造「绿的空壳」，比
 
 当前工作流先由 `changes` job 判断改动范围：仅当 `src/`、`tests/`、`Cargo.toml`、`Cargo.lock`、`build.rs` 有改动或推送 `v*` tag 时，才安装工具链并执行完整测试与 `test-windows`；纯文档 / 配置改动只跑 `./scripts/check-fast.sh` 结构门禁，`test-windows` 跳过。`test` 等 job 名称保持不变。
 
+两个测试 job 在 `cargo fetch` 前使用 `Swatinem/rust-cache@v2` 缓存 Cargo 依赖与 `target` 构建产物，缓存键按操作系统、job、Rust 版本与依赖信息区分，Linux 与 Windows 互不共享。只有 `main` 写入缓存，PR 只恢复不保存，避免 PR 缓存占用仓库配额或污染主分支缓存。首次带代码改动的 `main` 推送为冷启动，上传缓存可能比无缓存更慢；之后带代码改动的运行日志应显示缓存恢复成功。GitHub 仓库缓存总量有 10 GB 上限，超出时自动淘汰最旧缓存。
+
 首次推送到 GitHub 后，需要在仓库设置里补齐三步：
 
 1. **启用 Actions**：Settings → Actions → General → Allow all actions and reusable workflows。
