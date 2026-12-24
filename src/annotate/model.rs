@@ -1,5 +1,7 @@
 // 标注数据模型：纯 Rust 结构，坐标一律为底图物理像素；撤销/重做作用在模型层（ADR-0005）。
 
+use super::arrow::{self, ArrowStyle};
+
 /// 底图物理像素坐标点。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
@@ -131,6 +133,15 @@ impl SizeLevel {
         }
     }
 
+    /// 聚光灯压暗的黑色等效不透明度（0～255）：弱 80、中 128、强 192。
+    pub fn spotlight_dim(self) -> u8 {
+        match self {
+            Self::Small => 80,
+            Self::Medium => 128,
+            Self::Large => 192,
+        }
+    }
+
     /// 序号徽章半径（底图像素）。
     pub fn number_radius(self) -> f32 {
         match self {
@@ -155,6 +166,7 @@ impl SizeLevel {
 pub struct AnnotationStyle {
     pub color: Color,
     pub size: SizeLevel,
+    pub arrow_style: ArrowStyle,
 }
 
 impl Default for AnnotationStyle {
@@ -162,6 +174,7 @@ impl Default for AnnotationStyle {
         Self {
             color: DEFAULT_COLOR,
             size: SizeLevel::Medium,
+            arrow_style: ArrowStyle::SingleSolid,
         }
     }
 }
@@ -201,6 +214,7 @@ pub enum Annotation {
         to: Point,
         color: Color,
         stroke_width: f32,
+        arrow_style: ArrowStyle,
     },
     Text {
         x: f32,
@@ -222,6 +236,14 @@ pub enum Annotation {
         width: f32,
         height: f32,
         radius: u32,
+    },
+    /// 矩形聚光灯：高亮区外按 dim 压暗，区域内保持原样。
+    Spotlight {
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        dim: u8,
     },
     Number {
         x: f32,
@@ -306,6 +328,7 @@ impl Annotation {
                 to,
                 color,
                 stroke_width,
+                arrow_style,
             } => Self::Arrow {
                 from: Point {
                     x: from.x + dx,
@@ -317,6 +340,7 @@ impl Annotation {
                 },
                 color: *color,
                 stroke_width: *stroke_width,
+                arrow_style: *arrow_style,
             },
             Self::Text {
                 x,
@@ -356,6 +380,19 @@ impl Annotation {
                 width: *width,
                 height: *height,
                 radius: *radius,
+            },
+            Self::Spotlight {
+                x,
+                y,
+                width,
+                height,
+                dim,
+            } => Self::Spotlight {
+                x: x + dx,
+                y: y + dy,
+                width: *width,
+                height: *height,
+                dim: *dim,
             },
             Self::Number {
                 x,
@@ -418,6 +455,7 @@ impl Annotation {
             to: end,
             color: style.color,
             stroke_width: style.size.stroke_width(),
+            arrow_style: style.arrow_style,
         })
     }
 
@@ -546,6 +584,27 @@ impl Annotation {
         })
     }
 
+    /// 由拖动起止点构造中档矩形聚光灯；面积为 0 时返回 None。
+    pub fn spotlight_from_drag(start: Point, end: Point) -> Option<Self> {
+        Self::spotlight_from_drag_with_style(start, end, AnnotationStyle::default())
+    }
+
+    /// 按当前尺寸档位选择压暗强度并构造矩形聚光灯；面积为 0 时返回 None。
+    pub fn spotlight_from_drag_with_style(
+        start: Point,
+        end: Point,
+        style: AnnotationStyle,
+    ) -> Option<Self> {
+        let (x, y, width, height) = drag_rect(start, end)?;
+        Some(Annotation::Spotlight {
+            x,
+            y,
+            width,
+            height,
+            dim: style.size.spotlight_dim(),
+        })
+    }
+
     /// 在圆心处构造序号标注。
     pub fn number_at(point: Point, number: u32) -> Self {
         Self::number_at_with_style(point, number, AnnotationStyle::default())
@@ -588,6 +647,13 @@ impl Annotation {
                 ..
             }
             | Annotation::Blur {
+                x,
+                y,
+                width,
+                height,
+                ..
+            }
+            | Annotation::Spotlight {
                 x,
                 y,
                 width,
@@ -636,17 +702,20 @@ impl Annotation {
                 from,
                 to,
                 stroke_width,
+                arrow_style,
                 ..
             } => {
-                let pad = stroke_width * 2.0;
-                let x = from.x.min(to.x) - pad;
-                let y = from.y.min(to.y) - pad;
-                (
-                    x,
-                    y,
-                    (from.x - to.x).abs() + pad * 2.0,
-                    (from.y - to.y).abs() + pad * 2.0,
-                )
+                if let Some(geometry) = arrow::geometry(*from, *to, *stroke_width, *arrow_style) {
+                    geometry.bounds()
+                } else {
+                    let pad = stroke_width * 2.0;
+                    (
+                        from.x.min(to.x) - pad,
+                        from.y.min(to.y) - pad,
+                        (from.x - to.x).abs() + pad * 2.0,
+                        (from.y - to.y).abs() + pad * 2.0,
+                    )
+                }
             }
             Annotation::Text {
                 x,

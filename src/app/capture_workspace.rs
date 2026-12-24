@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use crate::annotate::{
-    AnnotateError, Annotation, AnnotationStyle, Color, Point, SizeLevel, ToolKind, render_in_region,
+    AnnotateError, Annotation, AnnotationStyle, ArrowStyle, Color, Point, SizeLevel, ToolKind,
+    render_in_region,
 };
 use crate::app::annotate_flow::AnnotationSession;
 use crate::capture::Frame;
@@ -132,12 +133,15 @@ impl RegionDraft {
         }
     }
 
-    /// 调整预览时的有效快照；不在拖动中就是已提交快照。
+    /// 预览时的有效快照：选区调整中用几何候选，否则在已提交标注后追加拖动中的聚光灯候选。
     pub fn effective_snapshot(&self) -> DraftSnapshot {
-        self.resize
-            .as_ref()
-            .map(|g| g.current.clone())
-            .unwrap_or_else(|| self.snapshot())
+        match &self.resize {
+            Some(g) => g.current.clone(),
+            None => DraftSnapshot {
+                region: self.region,
+                annotations: self.session.preview_annotations(),
+            },
+        }
     }
 
     /// 以冻结帧为绝对坐标渲染任意快照，只返回该快照区域。
@@ -150,12 +154,23 @@ impl RegionDraft {
         self.render_snapshot(&self.snapshot())
     }
 
-    /// 调整中的临时合成；不在调整中时与已提交合成一致。
+    /// 仅屏幕预览的合成：包含选区调整或拖动中的聚光灯候选，不改已提交状态与历史。
     pub fn preview_compose(&self) -> Result<Frame, AnnotateError> {
-        match &self.resize {
-            Some(g) => self.render_snapshot(&g.current),
-            None => self.compose(),
+        self.render_snapshot(&self.effective_snapshot())
+    }
+
+    /// 更新拖动中的聚光灯预览，返回预览是否改变；调整选区几何期间不接收。
+    pub fn set_drag_preview(&mut self, start: Point, end: Point) -> bool {
+        if self.resize.is_some() {
+            self.session.clear_drag_preview();
+            return false;
         }
+        self.session.set_drag_preview(start, end)
+    }
+
+    /// 丢弃尚未松手提交的聚光灯预览；已提交草稿与历史不变。
+    pub fn clear_drag_preview(&mut self) {
+        self.session.clear_drag_preview();
     }
 
     fn record(&mut self, before: DraftSnapshot) {
@@ -182,6 +197,10 @@ impl RegionDraft {
     /// 当前字号档只影响新标注，不进入历史。
     pub fn set_size(&mut self, size: SizeLevel) {
         self.session.set_size(size);
+    }
+    /// 当前线头样式只影响后续新箭头，不进入历史。
+    pub fn set_arrow_style(&mut self, arrow_style: ArrowStyle) {
+        self.session.set_arrow_style(arrow_style);
     }
     pub fn style(&self) -> AnnotationStyle {
         self.session.style()
@@ -330,6 +349,7 @@ impl RegionDraft {
         if self.resize.is_some() {
             return false;
         }
+        self.session.clear_drag_preview();
         let before = self.snapshot();
         self.resize = Some(ResizeGesture {
             current: before.clone(),
@@ -391,6 +411,7 @@ impl RegionDraft {
         if self.resize.is_some() || !origin_pointer.0.is_finite() || !origin_pointer.1.is_finite() {
             return false;
         }
+        self.session.clear_drag_preview();
         let before = self.snapshot();
         self.resize = Some(ResizeGesture {
             current: before.clone(),

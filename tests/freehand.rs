@@ -246,9 +246,15 @@ fn freehand_uses_selected_color_and_three_stroke_widths() {
         (SizeLevel::Medium, 4.0),
         (SizeLevel::Large, 7.0),
     ] {
-        let annotation =
-            Annotation::freehand_from_points_with_style(&raw, AnnotationStyle { color, size })
-                .expect("有效轨迹应构造画笔");
+        let annotation = Annotation::freehand_from_points_with_style(
+            &raw,
+            AnnotationStyle {
+                color,
+                size,
+                ..AnnotationStyle::default()
+            },
+        )
+        .expect("有效轨迹应构造画笔");
         match annotation {
             Annotation::Freehand {
                 points,
@@ -295,6 +301,7 @@ fn render_freehand_draws_continuous_round_capped_stroke_within_bounds() {
     let style = AnnotationStyle {
         color: annotate::Color::rgb(10, 132, 255),
         size: SizeLevel::Large,
+        ..AnnotationStyle::default()
     };
     let stroke = Annotation::freehand_from_points_with_style(&dense_zigzag(), style)
         .expect("锯齿轨迹应有效");
@@ -346,6 +353,7 @@ fn wider_freehand_stroke_covers_more_pixels_than_thin_stroke() {
         AnnotationStyle {
             color: annotate::Color::rgb(52, 199, 89),
             size: SizeLevel::Large,
+            ..AnnotationStyle::default()
         },
     )
     .unwrap();
@@ -354,6 +362,7 @@ fn wider_freehand_stroke_covers_more_pixels_than_thin_stroke() {
         AnnotationStyle {
             color: annotate::Color::rgb(255, 59, 48),
             size: SizeLevel::Small,
+            ..AnnotationStyle::default()
         },
     )
     .unwrap();
@@ -538,6 +547,7 @@ fn freehand_pointer_mapping_scales_with_dpi_before_simplification() {
             AnnotationStyle {
                 color: annotate::Color::rgb(52, 199, 89),
                 size: SizeLevel::Medium,
+                ..AnnotationStyle::default()
             },
         )
         .unwrap();

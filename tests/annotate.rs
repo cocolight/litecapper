@@ -42,7 +42,7 @@ fn annotation_color(annotation: &Annotation) -> Option<annotate::Color> {
         | Annotation::Arrow { color, .. }
         | Annotation::Text { color, .. }
         | Annotation::Number { color, .. } => Some(*color),
-        Annotation::Mosaic { .. } | Annotation::Blur { .. } => None,
+        Annotation::Mosaic { .. } | Annotation::Blur { .. } | Annotation::Spotlight { .. } => None,
     }
 }
 
@@ -653,6 +653,7 @@ fn all_color_tools_take_each_appended_palette_color_from_style() {
         let style = AnnotationStyle {
             color: *color,
             size: SizeLevel::Large,
+            ..AnnotationStyle::default()
         };
         for tool in [
             ToolKind::Rect,
@@ -703,6 +704,7 @@ fn appended_palette_colors_render_exact_rgba_for_every_color_tool() {
         let style = AnnotationStyle {
             color: *color,
             size: SizeLevel::Large,
+            ..AnnotationStyle::default()
         };
         let raw = [
             Point { x: 10.0, y: 100.0 },
@@ -791,6 +793,7 @@ fn appended_palette_colors_survive_png_export_with_exact_pixels() {
         let style = AnnotationStyle {
             color: *color,
             size: SizeLevel::Large,
+            ..AnnotationStyle::default()
         };
         let rect = Annotation::rect_from_drag_with_style(
             Point { x: 8.0, y: 8.0 },
@@ -877,6 +880,7 @@ fn styled_text_number_and_effect_fields_reach_the_renderer() {
     let style = AnnotationStyle {
         color: annotate::Color::rgb(52, 199, 89),
         size: SizeLevel::Large,
+        ..AnnotationStyle::default()
     };
     let text = Annotation::text_at_with_style(Point { x: 4.0, y: 4.0 }, "Style", style)
         .expect("样式文字应可构造");
@@ -964,6 +968,7 @@ fn styled_rect_uses_selected_color_and_stroke_width() {
     let style = AnnotationStyle {
         color: annotate::Color::rgb(10, 132, 255),
         size: SizeLevel::Large,
+        ..AnnotationStyle::default()
     };
     let rect = Annotation::rect_from_drag_with_style(
         Point { x: 10.0, y: 10.0 },
@@ -1015,7 +1020,8 @@ fn tool_registry_adds_ellipse_and_line_without_renumbering_existing_tools() {
     assert_eq!(ToolKind::from_index(8), Some(ToolKind::Ellipse));
     assert_eq!(ToolKind::from_index(9), Some(ToolKind::Line));
     assert_eq!(ToolKind::from_index(10), Some(ToolKind::Freehand));
-    assert_eq!(ToolKind::from_index(11), None);
+    assert_eq!(ToolKind::from_index(11), Some(ToolKind::Spotlight));
+    assert_eq!(ToolKind::from_index(12), None);
 
     assert_eq!(ToolKind::Ellipse.id(), "ellipse");
     assert_eq!(ToolKind::Ellipse.name(), "椭圆");
@@ -1023,8 +1029,11 @@ fn tool_registry_adds_ellipse_and_line_without_renumbering_existing_tools() {
     assert_eq!(ToolKind::Line.name(), "直线");
     assert_eq!(ToolKind::Freehand.id(), "freehand");
     assert_eq!(ToolKind::Freehand.name(), "画笔");
+    assert_eq!(ToolKind::Spotlight.id(), "spotlight");
+    assert_eq!(ToolKind::Spotlight.name(), "聚光灯");
     let tools = annotate::tools::all_tools();
-    assert_eq!(tools.len(), 10);
+    assert_eq!(tools.len(), 11);
+    assert!(tools.contains(&ToolKind::Spotlight));
     assert!(tools.contains(&ToolKind::Ellipse));
     assert!(tools.contains(&ToolKind::Line));
     assert!(tools.contains(&ToolKind::Freehand));
@@ -1041,6 +1050,7 @@ fn ellipse_and_line_drag_construction_normalizes_and_rejects_degenerate_input() 
     let style = AnnotationStyle {
         color: annotate::Color::rgb(10, 132, 255),
         size: SizeLevel::Large,
+        ..AnnotationStyle::default()
     };
     let ellipse = ToolKind::Ellipse
         .build_from_drag_with_style(
@@ -1114,7 +1124,11 @@ fn new_shape_tools_use_selected_color_and_three_stroke_widths() {
         (SizeLevel::Medium, 4.0),
         (SizeLevel::Large, 7.0),
     ] {
-        let style = AnnotationStyle { color, size };
+        let style = AnnotationStyle {
+            color,
+            size,
+            ..AnnotationStyle::default()
+        };
         match ToolKind::Ellipse.build_from_drag_with_style(
             Point { x: 0.0, y: 0.0 },
             Point { x: 40.0, y: 20.0 },
@@ -1153,6 +1167,7 @@ fn ellipse_and_line_translate_and_report_bounds_without_changing_style() {
     let style = AnnotationStyle {
         color: annotate::Color::rgb(255, 204, 0),
         size: SizeLevel::Large,
+        ..AnnotationStyle::default()
     };
     let ellipse = Annotation::ellipse_from_drag_with_style(
         Point { x: 10.0, y: 20.0 },
@@ -1343,10 +1358,12 @@ fn styled_ellipse_and_line_render_with_selected_color_and_wider_stroke() {
     let blue_large = AnnotationStyle {
         color: annotate::Color::rgb(10, 132, 255),
         size: SizeLevel::Large,
+        ..AnnotationStyle::default()
     };
     let red_small = AnnotationStyle {
         color: annotate::Color::rgb(255, 59, 48),
         size: SizeLevel::Small,
+        ..AnnotationStyle::default()
     };
     let ellipse = Annotation::ellipse_from_drag_with_style(
         Point { x: 10.0, y: 10.0 },
