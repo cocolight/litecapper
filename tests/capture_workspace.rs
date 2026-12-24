@@ -312,6 +312,79 @@ fn changing_future_tool_and_style_is_not_history() {
 }
 
 #[test]
+fn appended_palette_colors_style_only_future_annotations_and_stay_out_of_history() {
+    use litecapper::annotate::{Annotation, COLOR_PALETTE};
+
+    let frozen = gradient_frame(80, 60);
+    let mut draft = RegionDraft::from_frozen(
+        &frozen,
+        Selection {
+            x: 5.0,
+            y: 5.0,
+            width: 60.0,
+            height: 40.0,
+        },
+        1.0,
+    )
+    .unwrap();
+
+    for color in &COLOR_PALETTE[6..] {
+        draft.set_color(*color);
+        assert_eq!(draft.style().color, *color);
+        assert!(draft.annotations().is_empty(), "换色不应生成标注");
+        assert!(!draft.can_undo(), "空草稿换色不应产生撤销步");
+        assert!(!draft.can_redo(), "换色不应清空或写入重做栈");
+    }
+
+    draft.set_tool(ToolKind::Rect);
+    draft.set_color(COLOR_PALETTE[6]);
+    assert!(draft.add_drag(Point { x: 1.0, y: 1.0 }, Point { x: 12.0, y: 10.0 }));
+    let first = draft.annotations().to_vec();
+    let first_snapshot = draft.snapshot();
+    assert!(matches!(
+        &first[0],
+        Annotation::Rect { color, .. } if *color == COLOR_PALETTE[6]
+    ));
+
+    for color in &COLOR_PALETTE[7..] {
+        draft.set_color(*color);
+        assert_eq!(
+            draft.annotations(),
+            first.as_slice(),
+            "切到 {color:?} 不得改写已有标注"
+        );
+        assert_eq!(draft.snapshot(), first_snapshot);
+        assert!(draft.can_undo() && !draft.can_redo());
+    }
+
+    draft.set_tool(ToolKind::Arrow);
+    draft.set_color(COLOR_PALETTE[10]);
+    assert!(draft.add_drag(Point { x: 2.0, y: 20.0 }, Point { x: 30.0, y: 20.0 }));
+    assert_eq!(draft.annotations().len(), 2);
+    assert!(matches!(
+        &draft.annotations()[1],
+        Annotation::Arrow { color, .. } if *color == COLOR_PALETTE[10]
+    ));
+
+    assert!(draft.undo());
+    assert_eq!(
+        draft.annotations(),
+        first.as_slice(),
+        "撤销只移除使用新色的第二条"
+    );
+    assert_eq!(draft.style().color, COLOR_PALETTE[10], "撤销不撤销当前样式");
+    assert!(draft.redo());
+    assert!(matches!(
+        &draft.annotations()[1],
+        Annotation::Arrow { color, .. } if *color == COLOR_PALETTE[10]
+    ));
+    assert!(draft.undo());
+    assert!(draft.undo());
+    assert!(draft.annotations().is_empty());
+    assert_eq!(draft.style().color, COLOR_PALETTE[10]);
+}
+
+#[test]
 fn cancel_and_noop_resize_leave_committed_state_and_history_untouched() {
     let mut draft = rich_draft();
     let before = draft.snapshot();

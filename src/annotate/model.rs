@@ -39,13 +39,24 @@ pub const NUMBER_RADIUS: f32 = 18.0;
 pub const NUMBER_FONT_SIZE: f32 = 24.0;
 
 /// 工具栏提供的前景色，顺序即界面色板顺序。
-pub const COLOR_PALETTE: [Color; 6] = [
+pub const COLOR_PALETTE: [Color; 12] = [
     Color::rgb(255, 59, 48),
     Color::rgb(255, 204, 0),
     Color::rgb(52, 199, 89),
     Color::rgb(10, 132, 255),
     Color::rgb(255, 255, 255),
     Color::rgb(17, 24, 39),
+    Color::rgb(255, 138, 0),
+    Color::rgb(255, 92, 159),
+    Color::rgb(180, 120, 250),
+    Color::rgb(0, 194, 209),
+    Color::rgb(166, 94, 46),
+    Color::rgb(142, 142, 147),
+];
+
+/// 色板的界面名称，与 [`COLOR_PALETTE`] 同索引。
+pub const COLOR_NAMES: [&str; 12] = [
+    "红色", "黄色", "绿色", "蓝色", "白色", "近黑", "橙色", "粉色", "紫色", "青色", "棕色", "灰色",
 ];
 
 /// 工具栏色板索引转颜色；越界返回 `None`。
@@ -53,6 +64,14 @@ pub fn palette_color(index: i32) -> Option<Color> {
     usize::try_from(index)
         .ok()
         .and_then(|index| COLOR_PALETTE.get(index))
+        .copied()
+}
+
+/// 工具栏色板索引转界面名称；越界返回 `None`。
+pub fn palette_name(index: i32) -> Option<&'static str> {
+    usize::try_from(index)
+        .ok()
+        .and_then(|index| COLOR_NAMES.get(index))
         .copied()
 }
 

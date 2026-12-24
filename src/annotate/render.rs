@@ -319,17 +319,30 @@ fn draw_number(
     )
 }
 
-/// 浅色底用深色数字，红、蓝、近黑底保留白字。
+/// 序号徽章的深色数字；与 `#111827` 相同。
+const NUMBER_DARK_INK: Color = Color::rgb(17, 24, 39);
+
+/// 浅色底用深色数字，深色底用白字。
+/// 阈值 0.25 保留原六色结果：红、蓝、近黑用白字，黄、绿、白用深字。
 fn number_text_color(fill: Color) -> Color {
-    match fill {
-        Color {
-            r: 255,
-            g: 204 | 255,
-            ..
-        }
-        | Color { r: 52, g: 199, .. } => Color::rgb(17, 24, 39),
-        _ => Color::rgb(255, 255, 255),
+    if relative_luminance(fill) > 0.25 {
+        NUMBER_DARK_INK
+    } else {
+        Color::rgb(255, 255, 255)
     }
+}
+
+/// sRGB 相对亮度（WCAG 2.x 定义），只取 RGB，输入为不透明填充色。
+fn relative_luminance(color: Color) -> f32 {
+    fn linear(channel: u8) -> f32 {
+        let value = f32::from(channel) / 255.0;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
 }
 
 /// 自由画笔：沿简化后的轨迹连续描边，圆头圆角避免转折处出现尖刺与缺口。
@@ -412,18 +425,39 @@ fn draw_arrow(pixmap: &mut Pixmap, from: Point, to: Point, color: Color, stroke_
 
 #[cfg(test)]
 mod tests {
-    use super::number_text_color;
-    use crate::annotate::Color;
+    use super::{number_text_color, relative_luminance};
+    use crate::annotate::{COLOR_PALETTE, Color};
 
     #[test]
     fn number_digits_use_dark_text_on_light_badges_and_white_on_dark_badges() {
         let dark = Color::rgb(17, 24, 39);
         let white = Color::rgb(255, 255, 255);
+        let expected = [
+            white, dark, dark, white, dark, white, dark, dark, dark, dark, white, dark,
+        ];
+        for (index, (color, ink)) in COLOR_PALETTE.iter().zip(expected).enumerate() {
+            assert_eq!(
+                number_text_color(*color),
+                ink,
+                "色板索引 {index} 的徽章字色不符合亮度对比预期"
+            );
+        }
         assert_eq!(number_text_color(Color::rgb(255, 204, 0)), dark);
         assert_eq!(number_text_color(Color::rgb(255, 255, 255)), dark);
         assert_eq!(number_text_color(Color::rgb(52, 199, 89)), dark);
         assert_eq!(number_text_color(Color::rgb(255, 59, 48)), white);
         assert_eq!(number_text_color(Color::rgb(10, 132, 255)), white);
         assert_eq!(number_text_color(dark), white);
+
+        for (index, color) in COLOR_PALETTE.iter().enumerate().skip(6) {
+            let ink = number_text_color(*color);
+            let lighter = relative_luminance(*color).max(relative_luminance(ink));
+            let darker = relative_luminance(*color).min(relative_luminance(ink));
+            let contrast = (lighter + 0.05) / (darker + 0.05);
+            assert!(
+                contrast >= 4.5,
+                "新色索引 {index} 的徽章字色对比度 {contrast:.2} 应不低于 4.5:1"
+            );
+        }
     }
 }
