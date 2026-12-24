@@ -8,6 +8,9 @@ use crate::{FreehandPoint, PaletteSwatch};
 pub(in crate::shell) mod editor_window;
 pub(in crate::shell) mod preview;
 
+#[cfg(test)]
+mod toolbar_layout_tests;
+
 pub(in crate::shell) fn frame_to_image(frame: &Frame) -> slint::Image {
     let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
         &frame.rgba,

@@ -79,6 +79,7 @@ export component AnnotationToolbar inherits Rectangle {
                 padding-top: 8px;
                 padding-bottom: 8px;
                 spacing: 2px;
+                cross-axis-alignment: center;
 
                 if root.show-move-tool : IconToolButton {
                     glyph: "move-region";
@@ -252,6 +253,7 @@ export component AnnotationToolbar inherits Rectangle {
                     // 用条件元素而非 visible 隐藏，避免不可见控件仍占位把后续分组推到中间。
                     if root.color-applies() : HorizontalLayout {
                         alignment: start;
+                        cross-axis-alignment: center;
                         spacing: 4px;
                         Text {
                             text: "颜色";
