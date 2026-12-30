@@ -114,3 +114,77 @@ fn toolbar_dividers_are_centered_on_their_rows() {
         assert_toolbar_dividers_are_centered(viewport_width);
     }
 }
+
+// 描边工具的宽度值按钮与线头控件全部落在工具栏内，不在 780px 紧凑宽度被裁掉。
+fn assert_style_row_fits(viewport_width: f32, active_tool: i32, arrow_style_index: i32) {
+    let editor = crate::AnnotationEditor::new().expect("创建标注窗口");
+    editor.set_palette(super::palette_model());
+    editor.set_active_tool(active_tool);
+    editor.set_arrow_style_index(arrow_style_index);
+    editor.set_stroke_width_value(12);
+    editor.show().expect("无窗口后端可展示标注窗口");
+    editor
+        .window()
+        .set_size(LogicalSize::new(viewport_width, 720.0));
+    let snapshot = editor.window().take_snapshot().expect("渲染标注窗口");
+    let width = snapshot.width() as usize;
+    let pixel = |x: usize, y: usize| {
+        let p = snapshot.as_slice()[y * width + x];
+        (p.r, p.g, p.b)
+    };
+    // 第二行背景 #1c1f26，居中区域 y≈52..90 内所有非背景像素都必须留出右边距。
+    let bg = (0x1c, 0x1f, 0x26);
+    let mut rightmost = 0usize;
+    let mut found = false;
+    for y in 52..90 {
+        for x in 0..width {
+            if pixel(x, y) != bg {
+                rightmost = rightmost.max(x);
+                found = true;
+            }
+        }
+    }
+    assert!(
+        found,
+        "宽 {viewport_width} 工具 {active_tool}：第二行应有可见控件"
+    );
+    assert!(
+        rightmost + 2 < width,
+        "宽 {viewport_width} 工具 {active_tool} 线头 {arrow_style_index}：第二行最右像素 {rightmost} 越界（宽 {width}）"
+    );
+}
+
+#[test]
+fn stroke_width_control_and_arrow_choices_fit_compact_toolbar() {
+    init_render_backend();
+    for viewport_width in [880.0, 780.0] {
+        for active_tool in [0, 1, 8, 9, 10] {
+            assert_style_row_fits(viewport_width, active_tool, 4);
+        }
+    }
+}
+
+#[test]
+fn editor_compact_mode_follows_width_events_across_880_boundary() {
+    init_render_backend();
+    let editor = crate::AnnotationEditor::new().expect("创建标注窗口");
+    editor.set_palette(super::palette_model());
+    editor.show().expect("无窗口后端可展示标注窗口");
+    for (viewport_width, expected) in [
+        (1040.0, false),
+        (880.0, false),
+        (879.0, true),
+        (780.0, true),
+        (1000.0, false),
+    ] {
+        editor
+            .window()
+            .set_size(LogicalSize::new(viewport_width, 720.0));
+        let _ = editor.window().take_snapshot().expect("渲染标注窗口");
+        assert_eq!(
+            editor.get_compact(),
+            expected,
+            "宽 {viewport_width}：紧凑模式应为 {expected}"
+        );
+    }
+}

@@ -26,6 +26,10 @@ export component AnnotationEditor inherits Window {
     in-out property <int> color-index: 0;
     in-out property <int> size-index: 1;
     in-out property <int> arrow-style-index: 0;
+    in-out property <int> stroke-width-value: 4;
+    // 紧凑模式由窗口宽度事件更新，不能写成绑定：compact 会改变工具栏按钮宽度，
+    // 工具栏首选宽度又参与窗口宽度计算，绑定会形成 compact → 按钮宽度 → 窗口宽度 → compact 的环。
+    in-out property <bool> compact: false;
     // Rust 手势编排经 annotate::arrow 计算并实时发布的唯一预览几何，Slint 只透传与绘制。
     in-out property <[float]> arrow-geometry: [];
     in-out property <bool> can-undo: false;
@@ -55,6 +59,7 @@ export component AnnotationEditor inherits Window {
     callback color-changed(int);
     callback size-changed(int);
     callback arrow-style-changed(int);
+    callback stroke-width-changed(int);
     callback drag-updated(length, length, length, length, length, length);
     callback drag-finished(length, length, length, length, length, length);
     callback freehand-started(length, length, length, length);
@@ -215,6 +220,9 @@ export component AnnotationEditor inherits Window {
         }
     }
 
+    init => { root.compact = root.width < 880px; }
+    changed width => { root.compact = root.width < 880px; }
+
     VerticalLayout {
         spacing: 0;
 
@@ -224,16 +232,18 @@ export component AnnotationEditor inherits Window {
             palette: root.palette;
             size-index: root.size-index;
         arrow-style-index: root.arrow-style-index;
+            stroke-width-value: root.stroke-width-value;
             can-undo: root.can-undo;
             can-redo: root.can-redo;
             has-selection: root.has-selection;
             output-busy: root.output-busy;
             text-editing: root.has-text-anchor;
-            compact: root.width < 880px;
+            compact: root.compact;
             tool-changed(index) => { root.tool-changed(index); }
             color-changed(index) => { root.color-changed(index); }
             size-changed(index) => { root.size-changed(index); }
             arrow-style-changed(index) => { root.arrow-style-changed(index); }
+            stroke-width-changed(value) => { root.stroke-width-changed(value); }
             delete-selected => { root.delete-selected(); }
             undo => { root.undo(); }
             redo => { root.redo(); }

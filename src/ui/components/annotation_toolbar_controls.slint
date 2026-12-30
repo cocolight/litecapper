@@ -96,3 +96,102 @@ export component ArrowStyleChoice inherits Rectangle {
     }
     Tooltip { text: @markdown("\{root.tooltip}"); }
 }
+
+// 描边宽度：按钮显示当前物理像素值，点击弹出 1～24px 的滑杆与步进面板。
+component NarrowStepButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    background: !root.enabled ? #262a33 : area.pressed ? #3a4252 : area.has-hover ? #343b4a : #2a2f3a;
+    Text {
+        text: root.label;
+        color: root.enabled ? #d5dbe6 : #596273;
+        font-size: 14px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: parent.width;
+        height: parent.height;
+    }
+    area := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component StrokeWidthChoice inherits Rectangle {
+    in property <int> value: 4;
+    in property <bool> enabled: true;
+    callback changed(int);
+    width: 38px;
+    height: 26px;
+    border-radius: 6px;
+    background: !root.enabled ? transparent : area.has-hover ? #343b4a : #2a2f3a;
+    pure function slider-progress() -> float {
+        return (root.value - 1) * 1.0 / 23.0;
+    }
+    Text {
+        text: "\{root.value}px";
+        color: root.enabled ? #d5dbe6 : #667085;
+        font-size: 12px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        width: parent.width;
+        height: parent.height;
+    }
+    area := TouchArea {
+        enabled: root.enabled;
+        clicked => { popup.show(); }
+    }
+    Tooltip { text: @markdown("描边宽度（1～24 像素）"); }
+    popup := PopupWindow {
+        x: -8px;
+        y: root.height + 6px;
+        width: 240px;
+        height: 82px;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            border-radius: 8px;
+            background: #20242c;
+            border-width: 1px;
+            border-color: #414958;
+            VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    cross-axis-alignment: center;
+                    Text { text: "描边宽度"; color: #94a0b3; font-size: 12px; vertical-alignment: center; }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text { text: "\{root.value} px"; color: #ffffff; font-size: 12px; vertical-alignment: center; font-weight: 600; }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    cross-axis-alignment: center;
+                    NarrowStepButton { label: "−"; enabled: root.enabled && root.value > 1; clicked => { root.changed(root.value - 1); } }
+                    track := Rectangle {
+                        horizontal-stretch: 1;
+                        height: 20px;
+                        background: transparent;
+                        Rectangle { x: 0; y: 8px; width: parent.width; height: 4px; border-radius: 2px; background: #3b4250; }
+                        Rectangle { x: 0; y: 8px; width: parent.width * root.slider-progress(); height: 4px; border-radius: 2px; background: #2563eb; }
+                        Rectangle { x: (parent.width - 12px) * root.slider-progress(); y: 4px; width: 12px; height: 12px; border-radius: 6px; background: #ffffff; }
+                        ta := TouchArea {
+                            pointer-event(event) => {
+                                if (event.kind == PointerEventKind.down || (event.kind == PointerEventKind.move && self.pressed)) {
+                                    let fraction = max(0.0, min(1.0, (self.mouse-x / 1px) / max(1px, self.width) * 1px));
+                                    root.changed(round(1 + fraction * 23));
+                                }
+                            }
+                        }
+                    }
+                    NarrowStepButton { label: "+"; enabled: root.enabled && root.value < 24; clicked => { root.changed(root.value + 1); } }
+                }
+            }
+        }
+    }
+}

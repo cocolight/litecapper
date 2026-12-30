@@ -24,6 +24,11 @@ pub fn select_size(session: &mut AnnotationSession, index: i32) -> Option<SizeLe
     Some(size)
 }
 
+/// 校验并应用描边宽度（物理像素，1～24，步进 1px）；非有限值回退默认宽度，返回实际生效值。
+pub fn select_stroke_width(session: &mut AnnotationSession, width: f32) -> f32 {
+    session.set_stroke_width(width)
+}
+
 /// 校验并应用箭头样式索引。
 pub fn select_arrow_style(session: &mut AnnotationSession, index: i32) -> Option<ArrowStyle> {
     let arrow_style = ArrowStyle::from_index(index)?;

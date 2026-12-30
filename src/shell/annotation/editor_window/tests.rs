@@ -376,3 +376,26 @@ fn editor_real_callbacks_cover_arrow_freehand_cancel_and_poison_boundaries() {
     // 同一线程内继续运行遮罩真实回调，Slint 无窗口平台每线程只能初始化一次。
     crate::shell::overlay::runtime::tests::overlay_real_callbacks_cover_arrow_freehand_cancel_and_poison_boundaries();
 }
+
+#[test]
+fn real_stroke_width_callback_updates_session_and_ui_without_touching_existing_annotations() {
+    crate::shell::test_support::init_backend();
+    let host = ready_host(200, 120, 0);
+    host.wire_tools();
+    host.view.invoke_stroke_width_changed(12);
+    assert_eq!(host.view.get_stroke_width_value(), 12);
+    assert_eq!(host.view.get_annotation_stroke_width(), 12.0);
+    {
+        let guard = host.session.lock().unwrap();
+        let session = guard.as_ref().unwrap();
+        assert_eq!(session.stroke_width(), 12.0);
+        assert!(session.annotations().is_empty(), "调宽度不产生标注或历史");
+    }
+    host.view.invoke_stroke_width_changed(99);
+    assert_eq!(host.view.get_stroke_width_value(), 24);
+    assert_eq!(host.view.get_annotation_stroke_width(), 24.0);
+    host.view.invoke_size_changed(0);
+    assert_eq!(host.view.get_stroke_width_value(), 2, "点细档回到 2px 预设");
+    assert_eq!(host.view.get_annotation_stroke_width(), 2.0);
+}
+fn _unused_placeholder() {}

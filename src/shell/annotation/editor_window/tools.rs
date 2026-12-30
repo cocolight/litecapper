@@ -87,6 +87,25 @@ impl EditorHost {
                 if let Some(editor) = weak_editor.upgrade() {
                     editor.set_size_index(index);
                     editor.set_annotation_stroke_width(size.stroke_width());
+                    editor.set_stroke_width_value(size.stroke_width() as i32);
+                }
+            });
+        }
+
+        {
+            let weak_editor = editor.as_weak();
+            let session_ui = Arc::clone(&annotation_session);
+            editor.on_stroke_width_changed(move |width| {
+                let Ok(mut guard) = session_ui.lock() else {
+                    return;
+                };
+                let Some(session) = guard.as_mut() else {
+                    return;
+                };
+                let applied = annotation_controls::select_stroke_width(session, width as f32);
+                if let Some(editor) = weak_editor.upgrade() {
+                    editor.set_stroke_width_value(applied as i32);
+                    editor.set_annotation_stroke_width(applied);
                 }
             });
         }

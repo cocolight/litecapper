@@ -27,6 +27,7 @@ export component RegionOverlay inherits Window {
     callback annotation-tool-changed(int);
     callback annotation-color-changed(int);
     callback annotation-size-changed(int);
+    callback annotation-stroke-width-changed(int);
     callback annotation-arrow-style-changed(int);
     callback annotation-drag-updated(length, length, length, length, length, length);
     callback annotation-drag-finished(length, length, length, length, length, length);
@@ -87,6 +88,7 @@ export component RegionOverlay inherits Window {
     in-out property <int> color-index: 0;
     in-out property <int> size-index: 1;
     in-out property <int> arrow-style-index: 0;
+    in-out property <int> stroke-width-value: 4;
     // Rust 手势编排经 annotate::arrow 计算并实时发布的唯一预览几何，Slint 只透传与绘制。
     in-out property <[float]> arrow-geometry: [];
     in-out property <bool> can-undo: false;
@@ -572,6 +574,7 @@ export component RegionOverlay inherits Window {
         palette: root.palette;
         size-index: root.size-index;
         arrow-style-index: root.arrow-style-index;
+        stroke-width-value: root.stroke-width-value;
         can-undo: root.can-undo;
         can-redo: root.can-redo;
         has-selection: root.has-draft-selection;
@@ -580,6 +583,7 @@ export component RegionOverlay inherits Window {
         tool-changed(index) => { root.annotation-tool-changed(index); }
         color-changed(index) => { root.annotation-color-changed(index); }
         size-changed(index) => { root.annotation-size-changed(index); }
+        stroke-width-changed(value) => { root.annotation-stroke-width-changed(value); }
         arrow-style-changed(index) => { root.annotation-arrow-style-changed(index); }
         delete-selected => { root.annotation-delete-selected(); }
         undo => { root.annotation-undo(); }

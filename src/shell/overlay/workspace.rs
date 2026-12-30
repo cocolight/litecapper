@@ -272,7 +272,8 @@ pub(super) fn enter_editor_workspace(
     overlay.set_draft_physical_width(physical.width as f32);
     overlay.set_draft_physical_height(physical.height as f32);
     overlay.set_annotation_color(slint_color(style.color));
-    overlay.set_annotation_stroke_width(style.size.stroke_width());
+    overlay.set_annotation_stroke_width(style.stroke_width());
+    overlay.set_stroke_width_value(style.stroke_width() as i32);
     overlay.set_color_index(0);
     overlay.set_size_index(1);
     overlay.set_arrow_style_index(style.arrow_style.index());
