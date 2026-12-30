@@ -42,6 +42,7 @@ fn style(arrow_style: ArrowStyle, size: SizeLevel) -> AnnotationStyle {
         color: Color::rgb(RED[0], RED[1], RED[2]),
         size,
         arrow_style,
+        ..AnnotationStyle::default()
     }
 }
 
@@ -667,5 +668,49 @@ fn render_in_region_session_compose_and_png_roundtrip_agree_for_all_styles() {
         assert!(session.undo());
         assert_eq!(session.compose().unwrap().rgba, base.rgba);
         assert_eq!(session.style().arrow_style, arrow_style);
+    }
+}
+
+#[test]
+fn custom_extreme_widths_keep_arrow_geometry_valid_and_inside_bounds() {
+    let base = solid_frame(220, 160, [255, 255, 255, 255]);
+    for width in [1.0f32, 24.0] {
+        for arrow_style in ArrowStyle::ALL {
+            for (from, to) in [
+                (Point { x: 30.0, y: 80.0 }, Point { x: 190.0, y: 80.0 }),
+                (Point { x: 60.0, y: 100.0 }, Point { x: 65.0, y: 102.0 }),
+            ] {
+                let annotation = Annotation::arrow_from_drag_with_style(
+                    from,
+                    to,
+                    AnnotationStyle {
+                        custom_stroke_width: Some(width),
+                        arrow_style,
+                        ..AnnotationStyle::default()
+                    },
+                )
+                .unwrap();
+                let (bx, by, bw, bh) = annotation.bounds();
+                let rendered = annotate::render(&base, std::slice::from_ref(&annotation)).unwrap();
+                let mut changed = 0usize;
+                for y in 0..rendered.height {
+                    for x in 0..rendered.width {
+                        if pixel(&rendered, x, y) == pixel(&base, x, y) {
+                            continue;
+                        }
+                        changed += 1;
+                        let (px, py) = (x as f32, y as f32);
+                        assert!(
+                            px >= bx - 1.0
+                                && px <= bx + bw + 1.0
+                                && py >= by - 1.0
+                                && py <= by + bh + 1.0,
+                            "{arrow_style:?} 宽度 {width} 像素 ({x},{y}) 超出包围盒 ({bx},{by},{bw},{bh})"
+                        );
+                    }
+                }
+                assert!(changed > 0, "{arrow_style:?} 宽度 {width} 应有可见像素");
+            }
+        }
     }
 }

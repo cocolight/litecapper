@@ -2,7 +2,7 @@
 use litecapper::annotate::{ArrowStyle, Color, Point, ToolKind};
 use litecapper::app::annotate_flow::AnnotationSession;
 use litecapper::app::annotation_controls::{
-    StrokeBuffer, select_arrow_style, select_color, select_size, select_tool,
+    StrokeBuffer, select_arrow_style, select_color, select_size, select_stroke_width, select_tool,
 };
 use litecapper::capture::Frame;
 
@@ -142,4 +142,90 @@ fn slint_windows_no_longer_store_or_push_freehand_trajectory() {
             "宿主使用共享缓冲/发布器"
         );
     }
+}
+
+#[test]
+fn custom_stroke_width_clamps_steps_and_only_applies_to_new_annotations() {
+    let mut s = session();
+    assert_eq!(select_stroke_width(&mut s, 0.0), 1.0, "下界夹到 1px");
+    assert_eq!(select_stroke_width(&mut s, 99.0), 24.0, "上界夹到 24px");
+    assert_eq!(
+        select_stroke_width(&mut s, f32::NAN),
+        4.0,
+        "非法值回退默认宽度"
+    );
+    assert!(
+        select_stroke_width(&mut s, 12.6) == 13.0,
+        "按 1px 步进四舍五入"
+    );
+    assert_eq!(s.stroke_width(), 13.0);
+    assert!(!s.can_undo(), "宽度调整不记撤销步");
+    s.set_stroke_width(12.0);
+    assert!(s.add_drag(p(2.0, 2.0), p(40.0, 30.0)));
+    assert!(matches!(
+        s.annotations()[0],
+        litecapper::annotate::Annotation::Rect { stroke_width, .. } if stroke_width == 12.0
+    ));
+    let first = s.annotations()[0].clone();
+    assert_eq!(select_stroke_width(&mut s, 1.0), 1.0);
+    assert_eq!(s.annotations()[0], first, "改宽度不改已有标注");
+    assert!(s.undo());
+    assert!(s.annotations().is_empty());
+    assert!(s.redo());
+    assert_eq!(s.stroke_width(), 1.0, "撤销重做不撤销当前宽度");
+}
+
+#[test]
+fn size_presets_reset_custom_stroke_width_to_their_widths() {
+    let mut s = session();
+    select_stroke_width(&mut s, 12.0);
+    assert_eq!(select_size(&mut s, 0).unwrap().stroke_width(), 2.0);
+    assert_eq!(s.stroke_width(), 2.0, "点细档回到 2px 预设");
+    s.set_stroke_width(20.0);
+    assert_eq!(select_size(&mut s, 2).unwrap().stroke_width(), 7.0);
+    assert_eq!(s.stroke_width(), 7.0, "点粗档回到 7px 预设");
+    s.set_stroke_width(15.0);
+    assert_eq!(select_size(&mut s, 1).unwrap().stroke_width(), 4.0);
+    assert_eq!(s.stroke_width(), 4.0, "点中档回到 4px 预设");
+}
+
+#[test]
+fn custom_width_only_changes_stroke_annotations_not_text_or_effects() {
+    use litecapper::annotate::{Annotation, AnnotationStyle, ArrowStyle, SizeLevel, ToolKind};
+    let style = AnnotationStyle {
+        size: SizeLevel::Large,
+        custom_stroke_width: Some(24.0),
+        arrow_style: ArrowStyle::SingleSolid,
+        ..AnnotationStyle::default()
+    };
+    for tool in [
+        ToolKind::Rect,
+        ToolKind::Ellipse,
+        ToolKind::Line,
+        ToolKind::Arrow,
+    ] {
+        let a = tool
+            .build_from_drag_with_style(p(1.0, 1.0), p(40.0, 30.0), style)
+            .unwrap();
+        let w = match a {
+            Annotation::Rect { stroke_width, .. }
+            | Annotation::Ellipse { stroke_width, .. }
+            | Annotation::Line { stroke_width, .. }
+            | Annotation::Arrow { stroke_width, .. } => stroke_width,
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(w, 24.0);
+    }
+    let text = Annotation::text_at_with_style(p(1.0, 1.0), "宽度", style).unwrap();
+    assert!(matches!(text, Annotation::Text { font_size, .. } if font_size == 44.0));
+    let mosaic =
+        Annotation::mosaic_from_drag_with_style(p(1.0, 1.0), p(40.0, 30.0), style).unwrap();
+    assert!(matches!(mosaic, Annotation::Mosaic { block_size: 20, .. }));
+    let blur = Annotation::blur_from_drag_with_style(p(1.0, 1.0), p(40.0, 30.0), style).unwrap();
+    assert!(matches!(blur, Annotation::Blur { radius: 14, .. }));
+    let spot =
+        Annotation::spotlight_from_drag_with_style(p(1.0, 1.0), p(40.0, 30.0), style).unwrap();
+    assert!(matches!(spot, Annotation::Spotlight { dim: 192, .. }));
+    let number = Annotation::number_at_with_style(p(10.0, 10.0), 1, style);
+    assert!(matches!(number, Annotation::Number { radius, .. } if radius == 24.0));
 }

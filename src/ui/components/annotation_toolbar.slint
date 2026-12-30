@@ -2,7 +2,7 @@
 import { PaletteSwatch } from "../types.slint";
 import { ActionButton } from "action_button.slint";
 import { IconToolButton } from "icon_tool_button.slint";
-import { ArrowStyleChoice, ColorSwatch, SizeChoice, ToolDivider } from "annotation_toolbar_controls.slint";
+import { ArrowStyleChoice, ColorSwatch, SizeChoice, StrokeWidthChoice, ToolDivider } from "annotation_toolbar_controls.slint";
 
 export component AnnotationToolbar inherits Rectangle {
     in property <int> active-tool: 0;
@@ -12,6 +12,8 @@ export component AnnotationToolbar inherits Rectangle {
     in property <[PaletteSwatch]> palette;
     in property <int> size-index: 1;
     in property <int> arrow-style-index: 0;
+    // 描边宽度（物理像素，1～24）；三档预设仍由 size-index 表达。
+    in property <int> stroke-width-value: 4;
     in property <bool> can-undo: false;
     in property <bool> can-redo: false;
     in property <bool> has-selection: false;
@@ -22,6 +24,7 @@ export component AnnotationToolbar inherits Rectangle {
     callback color-changed(int);
     callback size-changed(int);
     callback arrow-style-changed(int);
+    callback stroke-width-changed(int);
     callback delete-selected();
     callback undo();
     callback redo();
@@ -59,6 +62,10 @@ export component AnnotationToolbar inherits Rectangle {
         if (root.active-tool == 5) { return "大小"; }
         if (root.active-tool == 3 || root.active-tool == 4 || root.active-tool == 11) { return "强度"; }
         return "粗细";
+    }
+
+    pure function stroke-width-applies() -> bool {
+        return root.active-tool == 0 || root.active-tool == 1 || root.active-tool == 8 || root.active-tool == 9 || root.active-tool == 10;
     }
 
     pure function context-hint() -> string {
@@ -254,7 +261,7 @@ export component AnnotationToolbar inherits Rectangle {
                     if root.color-applies() : HorizontalLayout {
                         alignment: start;
                         cross-axis-alignment: center;
-                        spacing: 4px;
+                        spacing: 3px;
                         Text {
                             text: "颜色";
                             color: #94a0b3;
@@ -271,15 +278,20 @@ export component AnnotationToolbar inherits Rectangle {
                         ToolDivider { height: 18px; }
                     }
 
-                    Text {
+                    if root.stroke-width-applies() : StrokeWidthChoice {
+                        value: root.stroke-width-value;
+                        enabled: !root.text-editing;
+                        changed(v) => { root.stroke-width-changed(v); }
+                    }
+                    if !root.stroke-width-applies() : Text {
                         text: root.size-title();
                         color: #94a0b3;
                         font-size: 12px;
                         vertical-alignment: center;
                     }
-                    SizeChoice { label: root.size-label(0); enabled: !root.text-editing; selected: root.size-index == 0; clicked => { root.size-changed(0); } }
-                    SizeChoice { label: root.size-label(1); enabled: !root.text-editing; selected: root.size-index == 1; clicked => { root.size-changed(1); } }
-                    SizeChoice { label: root.size-label(2); enabled: !root.text-editing; selected: root.size-index == 2; clicked => { root.size-changed(2); } }
+                    SizeChoice { label: root.size-label(0); enabled: !root.text-editing; selected: root.size-index == 0 && (!root.stroke-width-applies() || root.stroke-width-value == 2); clicked => { root.size-changed(0); } }
+                    SizeChoice { label: root.size-label(1); enabled: !root.text-editing; selected: root.size-index == 1 && (!root.stroke-width-applies() || root.stroke-width-value == 4); clicked => { root.size-changed(1); } }
+                    SizeChoice { label: root.size-label(2); enabled: !root.text-editing; selected: root.size-index == 2 && (!root.stroke-width-applies() || root.stroke-width-value == 7); clicked => { root.size-changed(2); } }
                     if root.active-tool == 1 : HorizontalLayout {
                         alignment: start;
                         spacing: 2px;

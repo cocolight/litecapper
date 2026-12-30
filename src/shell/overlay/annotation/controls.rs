@@ -118,6 +118,24 @@ pub(super) fn wire(overlay: &Rc<RegionOverlay>, rt: &Rc<OverlayRuntime>) {
             {
                 overlay.set_size_index(index);
                 overlay.set_annotation_stroke_width(size.stroke_width());
+                overlay.set_stroke_width_value(size.stroke_width() as i32);
+            }
+        });
+    }
+    {
+        let weak_overlay = overlay.as_weak();
+        let draft_ui = Arc::clone(&draft);
+        overlay.on_annotation_stroke_width_changed(move |width| {
+            let Some(overlay) = weak_overlay.upgrade() else {
+                return;
+            };
+            if let Ok(mut guard) = draft_ui.lock()
+                && let Some(draft) = guard.as_mut()
+            {
+                let applied =
+                    annotation_controls::select_stroke_width(draft.session_mut(), width as f32);
+                overlay.set_stroke_width_value(applied as i32);
+                overlay.set_annotation_stroke_width(applied);
             }
         });
     }

@@ -42,6 +42,7 @@ fn style(size: SizeLevel, color: Color) -> AnnotationStyle {
         color,
         size,
         arrow_style: annotate::ArrowStyle::SingleSolid,
+        ..AnnotationStyle::default()
     }
 }
 

@@ -43,7 +43,8 @@ fn open_annotation_frame(
     editor.set_image_physical_width(base_width as f32);
     editor.set_image_physical_height(base_height as f32);
     editor.set_annotation_color(slint_color(style.color));
-    editor.set_annotation_stroke_width(style.size.stroke_width());
+    editor.set_annotation_stroke_width(style.stroke_width());
+    editor.set_stroke_width_value(style.stroke_width() as i32);
     editor.set_color_index(0);
     editor.set_size_index(1);
     editor.set_arrow_style_index(style.arrow_style.index());

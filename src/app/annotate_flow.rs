@@ -86,6 +86,19 @@ impl AnnotationSession {
     /// 修改后续新标注的尺寸档位；已有标注保持各自的大小。
     pub fn set_size(&mut self, size: SizeLevel) {
         self.style.size = size;
+        self.style.custom_stroke_width = None;
+    }
+
+    /// 修改后续新标注的描边宽度（物理像素，1～24，步进 1px）；已有标注保持原宽度。
+    pub fn set_stroke_width(&mut self, width: f32) -> f32 {
+        let width = annotate::clamp_stroke_width(width);
+        self.style.custom_stroke_width = Some(width);
+        width
+    }
+
+    /// 后续新标注当前使用的描边宽度（物理像素）。
+    pub fn stroke_width(&self) -> f32 {
+        self.style.stroke_width()
     }
 
     /// 修改后续新箭头的线头样式；已有箭头各自保留构造时的样式。

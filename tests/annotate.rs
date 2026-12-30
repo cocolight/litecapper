@@ -1590,3 +1590,59 @@ fn select_hit_test_and_delete_cover_ellipse_and_line() {
     assert_eq!(session.annotations().len(), 2);
     assert!(session.can_redo());
 }
+#[test]
+fn custom_width_boundaries_render_within_bounds_for_all_stroke_tools() {
+    let base = solid_frame(120, 100, [255, 255, 255, 255]);
+    for width in [1.0f32, 24.0] {
+        for tool in [
+            ToolKind::Rect,
+            ToolKind::Ellipse,
+            ToolKind::Line,
+            ToolKind::Arrow,
+            ToolKind::Freehand,
+        ] {
+            let style = AnnotationStyle {
+                custom_stroke_width: Some(width),
+                ..AnnotationStyle::default()
+            };
+            let annotation = match tool {
+                ToolKind::Freehand => {
+                    let points = [
+                        Point { x: 10.0, y: 10.0 },
+                        Point { x: 60.0, y: 50.0 },
+                        Point { x: 100.0, y: 20.0 },
+                    ];
+                    Annotation::freehand_from_points_with_style(&points, style).unwrap()
+                }
+                _ => tool
+                    .build_from_drag_with_style(
+                        Point { x: 20.0, y: 20.0 },
+                        Point { x: 90.0, y: 70.0 },
+                        style,
+                    )
+                    .unwrap(),
+            };
+            let (bx, by, bw, bh) = annotation.bounds();
+            let rendered = annotate::render(&base, std::slice::from_ref(&annotation))
+                .expect("极值宽度应可渲染");
+            let mut changed = 0usize;
+            for y in 0..rendered.height {
+                for x in 0..rendered.width {
+                    if pixel(&rendered, x, y) == pixel(&base, x, y) {
+                        continue;
+                    }
+                    changed += 1;
+                    let (px, py) = (x as f32, y as f32);
+                    assert!(
+                        px >= bx - 1.0
+                            && px <= bx + bw + 1.0
+                            && py >= by - 1.0
+                            && py <= by + bh + 1.0,
+                        "{tool:?} 宽度 {width} 像素 ({x},{y}) 超出包围盒 ({bx},{by},{bw},{bh})"
+                    );
+                }
+            }
+            assert!(changed > 0, "{tool:?} 宽度 {width} 应有可见像素");
+        }
+    }
+}

@@ -231,6 +231,14 @@ impl RegionDraft {
     pub fn set_size(&mut self, size: SizeLevel) {
         self.session.set_size(size);
     }
+    /// 当前描边宽度只影响后续新标注，不进入历史。
+    pub fn set_stroke_width(&mut self, width: f32) -> f32 {
+        self.session.set_stroke_width(width)
+    }
+    /// 后续新标注当前使用的描边宽度（物理像素）。
+    pub fn stroke_width(&self) -> f32 {
+        self.session.stroke_width()
+    }
     /// 当前线头样式只影响后续新箭头，不进入历史。
     pub fn set_arrow_style(&mut self, arrow_style: ArrowStyle) {
         self.session.set_arrow_style(arrow_style);

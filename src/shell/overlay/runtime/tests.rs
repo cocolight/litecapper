@@ -373,3 +373,25 @@ pub(crate) fn overlay_real_callbacks_cover_arrow_freehand_cancel_and_poison_boun
 
     overlay_real_pointer_drag_previews_arrows_without_restyling_previous_annotation();
 }
+
+#[test]
+fn overlay_stroke_width_callback_clamps_and_keeps_preview_in_sync() {
+    // 遮罩回调需要 Slint 平台；与编辑器测试共用同一后端初始化。
+    crate::shell::test_support::init_backend();
+    let (view, rt) = overlay(ToolKind::Rect, ArrowStyle::SingleSolid);
+    view.invoke_annotation_stroke_width_changed(12);
+    assert_eq!(view.get_stroke_width_value(), 12);
+    assert_eq!(view.get_annotation_stroke_width(), 12.0);
+    {
+        let guard = rt.draft.lock().unwrap();
+        let draft = guard.as_ref().unwrap();
+        assert_eq!(draft.stroke_width(), 12.0);
+        assert!(draft.annotations().is_empty(), "调宽度不产生标注或历史");
+    }
+    view.invoke_annotation_stroke_width_changed(99);
+    assert_eq!(view.get_stroke_width_value(), 24);
+    assert_eq!(view.get_annotation_stroke_width(), 24.0);
+    view.invoke_annotation_size_changed(0);
+    assert_eq!(view.get_stroke_width_value(), 2);
+    assert_eq!(view.get_annotation_stroke_width(), 2.0);
+}

@@ -29,6 +29,12 @@ impl Color {
 pub const DEFAULT_COLOR: Color = Color::rgb(255, 59, 48);
 /// 标注默认描边宽度（底图像素）。
 pub const DEFAULT_STROKE_WIDTH: f32 = 4.0;
+/// 描边可调宽度的下限（底图像素）。
+pub const MIN_STROKE_WIDTH: f32 = 1.0;
+/// 描边可调宽度的上限（底图像素）。
+pub const MAX_STROKE_WIDTH: f32 = 24.0;
+/// 描边可调宽度的步进（底图像素）。
+pub const STROKE_WIDTH_STEP: f32 = 1.0;
 /// 文字标注默认字号（底图像素）。
 pub const DEFAULT_FONT_SIZE: f32 = 32.0;
 /// 马赛克块边长（底图像素）。
@@ -161,12 +167,33 @@ impl SizeLevel {
     }
 }
 
+/// 把宽度夹取到可调范围并按 1px 步进取整；非有限值回退默认宽度。
+pub fn clamp_stroke_width(width: f32) -> f32 {
+    if !width.is_finite() {
+        return DEFAULT_STROKE_WIDTH;
+    }
+    let stepped = (width / STROKE_WIDTH_STEP).round() * STROKE_WIDTH_STEP;
+    stepped.clamp(MIN_STROKE_WIDTH, MAX_STROKE_WIDTH)
+}
+
 /// 当前会话为新标注采用的样式。已有标注保留构造时写入的样式。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AnnotationStyle {
     pub color: Color,
     pub size: SizeLevel,
     pub arrow_style: ArrowStyle,
+    /// 自定义描边宽度（底图像素）；`None` 时沿用 `size` 档位的预设宽度。
+    pub custom_stroke_width: Option<f32>,
+}
+
+impl AnnotationStyle {
+    /// 当前新标注实际使用的描边宽度：显式宽度优先，否则取档位预设。
+    pub fn stroke_width(&self) -> f32 {
+        match self.custom_stroke_width {
+            Some(width) => clamp_stroke_width(width),
+            None => self.size.stroke_width(),
+        }
+    }
 }
 
 impl Default for AnnotationStyle {
@@ -175,6 +202,7 @@ impl Default for AnnotationStyle {
             color: DEFAULT_COLOR,
             size: SizeLevel::Medium,
             arrow_style: ArrowStyle::SingleSolid,
+            custom_stroke_width: None,
         }
     }
 }
@@ -430,7 +458,7 @@ impl Annotation {
             width,
             height,
             color: style.color,
-            stroke_width: style.size.stroke_width(),
+            stroke_width: style.stroke_width(),
         })
     }
 
@@ -454,7 +482,7 @@ impl Annotation {
             from: start,
             to: end,
             color: style.color,
-            stroke_width: style.size.stroke_width(),
+            stroke_width: style.stroke_width(),
             arrow_style: style.arrow_style,
         })
     }
@@ -477,7 +505,7 @@ impl Annotation {
             width,
             height,
             color: style.color,
-            stroke_width: style.size.stroke_width(),
+            stroke_width: style.stroke_width(),
         })
     }
 
@@ -501,7 +529,7 @@ impl Annotation {
             from: start,
             to: end,
             color: style.color,
-            stroke_width: style.size.stroke_width(),
+            stroke_width: style.stroke_width(),
         })
     }
 
@@ -519,7 +547,7 @@ impl Annotation {
         Some(Annotation::Freehand {
             points,
             color: style.color,
-            stroke_width: style.size.stroke_width(),
+            stroke_width: style.stroke_width(),
         })
     }
 

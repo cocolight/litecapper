@@ -80,7 +80,7 @@ pub fn arrow_preview_for(
             y: view_start.1,
         },
         view_end,
-        style.size.stroke_width(),
+        style.stroke_width(),
         view_scale,
         style.arrow_style,
     )
